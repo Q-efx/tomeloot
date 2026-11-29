@@ -1,0 +1,99 @@
+# tomeloot configuration. Copy to tomeloot.toml (or run `tomeloot init`) and change what you need.
+# Anything left out uses the built-in default. API keys go in .env or environment variables.
+#
+# Each step picks its own provider:
+#   vision                (sorts and names images)   openrouter | local | heuristic
+#   maps.upscale                                     runware | muapi | local | none
+#   portraits.upscale                                runware | muapi | local | none
+#   portraits.background  (cut-out)                  runware | muapi | local | none
+#
+# Command-line flags override this file:  --vision local  --map-upscale runware  --local  --set key=value
+
+[output]
+dir = "tomeloot-output"
+
+[extract]
+min_side = 200              # ignore images smaller than this (px, shorter side)
+max_repeat_pages = 3        # images repeated on more pages are borders/backgrounds
+
+[vision]
+provider = "openrouter"
+send_page_preview = true    # also show the model the whole page with the image outlined
+concurrency = 4
+
+[pipeline]
+map_types = ["map"]
+portrait_types = ["npc"]    # add "creature" to also cut out monster art
+
+# ---------------------------------------------------------------- maps
+[maps]
+source = "embedded"         # embedded = clean art | render = keeps labels printed on top | both
+format = "webp"             # webp keeps big maps small; png or jpg also work
+
+[maps.upscale]
+provider = "local"          # non-generative upscalers keep grids and text faithful
+factor = 4
+skip_above = 6000           # don't upscale maps that are already this big (px, longest side)
+max_side = 12000
+
+# ---------------------------------------------------------------- NPC portraits
+[portraits]
+format = "png"
+order = "upscale_then_remove"   # or remove_then_upscale (cheaper: the cut-out runs on the small image)
+
+[portraits.upscale]
+provider = "runware"
+factor = 4                      # 0 = keep the provider's output size (e.g. MuAPI seedvr2 with resolution "4k")
+skip_above = 3000
+max_side = 6000
+
+[portraits.background]
+provider = "local"
+skip_if_transparent = true      # portraits stored with transparency in the PDF are left as they are
+
+# A step can override provider settings just for itself, e.g. a different Runware model for portraits:
+# [portraits.upscale.runware]
+# model = "runware:504@1"
+
+# ---------------------------------------------------------------- naming
+[naming]
+template = "{name}"                     # also {type} {page} {index} {book}, e.g. "{page:03d}_{name}"
+unknown = "{type}_p{page:03d}_{index:02d}"
+space = "_"                             # use " " to keep spaces in file names
+
+# ================================================================ providers
+[openrouter]
+model = "google/gemini-3.1-flash-lite"  # any OpenRouter model that accepts images
+structured_output = true                # falls back automatically if a model doesn't support it
+# extra_body = { reasoning = { effort = "low" } }   # extra request fields, passed through as-is
+
+[local.vision]                          # any OpenAI-compatible server
+base_url = "http://localhost:11434/v1"  # Ollama. LM Studio: http://localhost:1234/v1
+model = "qwen3-vl:8b"
+
+[local.upscale]
+model = "RealESRGAN_x4plus"             # or RealESRGAN_x4plus_anime_6B, or a path to any ESRGAN-family .pth
+device = "auto"                         # auto | cuda | mps | cpu
+tile = 512                              # lower this if you run out of VRAM
+
+[local.background]
+model = "auto"                          # auto = birefnet-general on a CUDA GPU, isnet-general-use on CPU.
+                                        # Or any rembg model: birefnet-portrait, isnet-anime, bria-rmbg ...
+
+[runware]
+api_style = "v2"
+
+[runware.upscale]
+model = "runware:504@1"                 # Real-ESRGAN on Runware
+allowed_factors = [2, 4]
+
+[runware.background]
+model = "runware:112@5"                 # BiRefNet General on Runware
+
+[muapi.upscale]
+endpoint = "ai-image-upscale"           # or "seedvr2-image-upscale", "topaz-image-upscale"
+factor_param = ""                       # name of the endpoint's scale parameter, if it has one
+params = {}                             # extra request fields, e.g. { resolution = "4k" } for seedvr2
+
+[muapi.background]
+endpoint = "ai-background-remover"

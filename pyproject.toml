@@ -1,0 +1,47 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tomeloot"
+version = "0.1.0"
+description = "Extract maps and NPC portraits from TTRPG PDFs, upscale them, remove portrait backgrounds and name each file from the book's own text."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [{ name = "Your Name" }]
+keywords = ["ttrpg", "dnd", "pdf", "upscaling", "background-removal", "vtt", "foundry-vtt"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Environment :: Console",
+    "Topic :: Games/Entertainment :: Role-Playing",
+    "Topic :: Multimedia :: Graphics",
+]
+dependencies = [
+    "pymupdf>=1.24",
+    "pillow>=10.0",
+    "requests>=2.31",
+    "tomli>=2.0; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+# Local upscaling with any ESRGAN-family model (Real-ESRGAN, 4x-UltraSharp, ...).
+# Install a CUDA build of torch first if you have an NVIDIA GPU: https://pytorch.org/get-started/locally/
+local-upscale = ["torch>=2.1", "spandrel>=0.4"]
+# Local background removal (BiRefNet, RMBG, ISNet-anime, ...). Use "rembg[gpu]" for CUDA.
+local-background = ["rembg[cpu]>=2.0.60"]
+local = ["tomeloot[local-upscale,local-background]"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+tomeloot = "tomeloot.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/YOUR-USER/tomeloot"
+Issues = "https://github.com/YOUR-USER/tomeloot/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tomeloot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
