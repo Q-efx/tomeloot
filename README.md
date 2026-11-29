@@ -21,7 +21,7 @@ my-adventure/
 
 | Step | Providers |
 |---|---|
-| Vision (sort and name images) | `openrouter`, `local` (Ollama, LM Studio, any OpenAI-compatible server), `heuristic` (no AI) |
+| Vision (sort and name images) | `openrouter`, `mixroute`, `local` (Ollama, LM Studio, any OpenAI-compatible server), `heuristic` (no AI) |
 | Map upscaling | `runware`, `muapi`, `local`, `none` |
 | Portrait upscaling | `runware`, `muapi`, `local`, `none` |
 | Portrait background removal | `runware`, `muapi`, `local`, `none` |
@@ -147,6 +147,7 @@ Set them as environment variables or in a `.env` file next to `tomeloot.toml`:
 
 ```
 OPENROUTER_API_KEY=...
+MIXROUTE_API_KEY=...
 RUNWARE_API_KEY=...
 MUAPI_API_KEY=...
 ```
@@ -154,6 +155,16 @@ MUAPI_API_KEY=...
 ### Providers
 
 **OpenRouter (vision).** Any model that accepts images. The default is `google/gemini-3.1-flash-lite`, which is cheap. Structured JSON output is used when the model supports it; otherwise it falls back automatically.
+
+**MixRoute (vision).** [MixRoute](https://mixroute.ai) is an OpenAI-compatible gateway to 250+ models, billed at each provider's own price. Use model names exactly as the MixRoute model list spells them (`gemini-3.5-flash-lite` by default, `claude-haiku-5-5`, `gpt-6-luna` ...) and pick one that accepts images. Same JSON-output fallback as OpenRouter. MixRoute has no upscaling or background-removal endpoints, so it is for the vision step only.
+
+```toml
+[vision]
+provider = "mixroute"
+
+[mixroute]
+model = "gemini-3.5-flash-lite"
+```
 
 **Local vision.** Any OpenAI-compatible server: [Ollama](https://ollama.com) (`http://localhost:11434/v1`, default model `qwen3-vl:8b`), LM Studio (`http://localhost:1234/v1`), llama.cpp server, vLLM.
 
@@ -198,7 +209,22 @@ pip install -e ".[dev]"
 pytest
 ```
 
-The tests build a small sample adventure PDF (`tests/make_sample_pdf.py`) and run the whole pipeline against a local fake of the Runware, MuAPI and OpenRouter APIs (`tests/fake_server.py`), so no keys or network are needed.
+The tests build a small sample adventure PDF (`tests/make_sample_pdf.py`) and run the whole pipeline against a local fake of the Runware, MuAPI, OpenRouter and MixRoute APIs (`tests/fake_server.py`), so no keys or network are needed.
+
+### Code layout for API calls
+
+All HTTP goes through [`src/tomeloot/api/`](src/tomeloot/api/):
+
+| Module | What it does |
+|---|---|
+| `http.py` | `ApiClient` base class (base URL, API key, timeout, session), retries that never resend a paid job, `ApiError` with the HTTP status |
+| `chat.py` | `ChatClient` for any OpenAI-compatible Chat Completions API (OpenRouter, MixRoute, local servers) |
+| `runware.py`, `muapi.py` | One client per image API: tasks and polling for Runware, upload/submit/poll for MuAPI |
+| `services.py` | `SERVICES`: which provider name uses which client, for which steps |
+
+`vision/` and `imaging/` decide what to ask; they get a ready client from `api.connect(provider, options)`.
+
+To add a provider: reuse a client (any OpenAI-compatible API is a `ChatClient`) or subclass `ApiClient`, add a `Service` to `SERVICES`, add its table to `DEFAULTS` in `config.py` (at least `api_key_env` and `base_url`), add an adapter in `imaging/remote.py` if it runs an image step, and add a stand-in to `tests/fake_server.py`. The command-line choices, `tomeloot check` and the `.env` written by `tomeloot init` pick it up from the registry. `tests/test_api.py` fails if one of these pieces is missing.
 
 ## License
 

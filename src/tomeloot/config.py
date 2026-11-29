@@ -8,13 +8,18 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from tomeloot.api.services import SERVICES, providers_for
+from tomeloot.errors import ConfigError
+
 if sys.version_info >= (3, 11):
     import tomllib
 else:  # pragma: no cover
     import tomli as tomllib
 
-VISION_PROVIDERS = ("openrouter", "local", "heuristic")
-IMAGE_PROVIDERS = ("runware", "muapi", "local", "none")
+# The remote APIs come from api.SERVICES; "local", "heuristic" and "none" run on this machine.
+VISION_PROVIDERS = (*providers_for("vision"), "local", "heuristic")
+UPSCALE_PROVIDERS = (*providers_for("upscale"), "local", "none")
+BACKGROUND_PROVIDERS = (*providers_for("background"), "local", "none")
 
 # Every key that can be set is listed here, so this dict doubles as documentation.
 DEFAULTS: dict[str, Any] = {
@@ -36,7 +41,7 @@ DEFAULTS: dict[str, Any] = {
         ],
     },
     "vision": {
-        "provider": "openrouter",  # openrouter | local | heuristic
+        "provider": "openrouter",  # openrouter | mixroute | local | heuristic
         "send_page_preview": True,  # also send the page with the image outlined in red
         "image_max_side": 1024,
         "page_max_side": 1280,
@@ -78,6 +83,17 @@ DEFAULTS: dict[str, Any] = {
         "max_tokens": 2000,
         "timeout": 120,
         "extra_body": {},  # passed through, e.g. {"reasoning": {"effort": "low"}}
+    },
+    "mixroute": {
+        # OpenAI-compatible gateway to 250+ models at the providers' own prices: https://mixroute.ai
+        "api_key_env": "MIXROUTE_API_KEY",
+        "base_url": "https://api.mixroute.ai/v1",
+        "model": "gemini-3.5-flash-lite",  # any model from the MixRoute model list that accepts images
+        "structured_output": True,
+        "temperature": 0,
+        "max_tokens": 2000,
+        "timeout": 120,
+        "extra_body": {},
     },
     "local": {
         # Any OpenAI-compatible server: Ollama, LM Studio, llama.cpp server, vLLM ...
@@ -127,8 +143,9 @@ DEFAULTS: dict[str, Any] = {
 }
 
 
-class ConfigError(ValueError):
-    pass
+def api_key_envs(cfg: dict = DEFAULTS) -> dict[str, str]:
+    """Remote provider name -> the environment variable that holds its API key."""
+    return {name: cfg[name]["api_key_env"] for name in SERVICES}
 
 
 def deep_merge(base: dict, override: dict) -> dict:
@@ -201,10 +218,11 @@ def validate(cfg: dict) -> None:
     vp = cfg["vision"]["provider"]
     if vp not in VISION_PROVIDERS:
         raise ConfigError(f"vision.provider must be one of {VISION_PROVIDERS}, got {vp!r}")
-    for section, step in (("maps", "upscale"), ("portraits", "upscale"), ("portraits", "background")):
+    for section, step, allowed in (("maps", "upscale", UPSCALE_PROVIDERS), ("portraits", "upscale", UPSCALE_PROVIDERS),
+                                   ("portraits", "background", BACKGROUND_PROVIDERS)):
         p = cfg[section][step]["provider"]
-        if p not in IMAGE_PROVIDERS:
-            raise ConfigError(f"{section}.{step}.provider must be one of {IMAGE_PROVIDERS}, got {p!r}")
+        if p not in allowed:
+            raise ConfigError(f"{section}.{step}.provider must be one of {allowed}, got {p!r}")
     if cfg["maps"]["source"] not in ("embedded", "render", "both"):
         raise ConfigError("maps.source must be embedded, render or both")
     if cfg["portraits"]["order"] not in ("upscale_then_remove", "remove_then_upscale"):
@@ -220,21 +238,10 @@ def provider_options(cfg: dict, provider: str, kind: str, step_cfg: dict | None 
     block = cfg.get(provider, {})
     # everything except the per-kind tables is shared (this keeps dict values such as extra_body)
     shared = {k: v for k, v in block.items() if k not in ("vision", "upscale", "background")}
-    kind_opts = block.get(kind, {}) if provider != "openrouter" else {}
-    opts = deep_merge(shared, kind_opts)
+    opts = deep_merge(shared, block.get(kind, {}))
     if step_cfg and isinstance(step_cfg.get(provider), dict):
         opts = deep_merge(opts, step_cfg[provider])
     return opts
-
-
-def api_key(opts: dict, provider: str) -> str:
-    if opts.get("api_key"):
-        return str(opts["api_key"])
-    env = opts.get("api_key_env", "")
-    key = os.environ.get(env, "") if env else ""
-    if not key:
-        raise ConfigError(f"{provider}: set the {env} environment variable (or put it in a .env file)")
-    return key
 
 
 def apply_cli_providers(cfg: dict, *, vision=None, map_upscale=None, portrait_upscale=None,

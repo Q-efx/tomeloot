@@ -10,9 +10,10 @@ from pathlib import Path
 import pymupdf
 from PIL import Image, ImageDraw
 
+from tomeloot.errors import UserError
 from tomeloot.models import Asset
 from tomeloot.pdf.context import DocumentIndex
-from tomeloot.utils import UserError, log
+from tomeloot.utils import log
 
 
 def parse_pages(expr: str | None, page_count: int) -> list[int]:

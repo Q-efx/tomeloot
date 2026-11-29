@@ -1,31 +1,19 @@
-"""Small shared helpers: image encoding, HTTP sessions with retries, logging."""
+"""Small shared helpers: image encoding and saving, logging. HTTP lives in tomeloot.api."""
 
 from __future__ import annotations
 
 import base64
 import io
 import logging
-import time
 from pathlib import Path
 
-import requests
 from PIL import Image
+
+from tomeloot.errors import ProviderError
 
 log = logging.getLogger("tomeloot")
 
 Image.MAX_IMAGE_PIXELS = 400_000_000  # big upscaled maps are expected, not decompression bombs
-
-
-class ProviderError(RuntimeError):
-    pass
-
-
-class UserError(RuntimeError):
-    """A problem with what the user passed in (file, page range ...): shown without a traceback."""
-
-
-class UserError(RuntimeError):
-    """A problem with what the user passed in (file, page range ...): shown without a traceback."""
 
 
 # ---------------------------------------------------------------- images
@@ -108,57 +96,7 @@ def save_image(img: Image.Image, path: Path, fmt: str, quality: int = 92) -> Pat
     return path
 
 
-# ---------------------------------------------------------------- http
-
-RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
-
-
-def http_request(session: requests.Session, method: str, url: str, *, retries: int = 4,
-                 backoff: float = 2.0, resend_safe: bool = True, **kwargs) -> requests.Response:
-    """Request with retries on network errors, rate limits and 5xx.
-
-    ``resend_safe=False`` is for requests that start paid work: those are only sent again when the
-    server certainly did not accept them (could not connect, or HTTP 429), never after a read
-    timeout or a 5xx, where the job may be running and a second one would be billed too.
-    """
-    last_exc: Exception | None = None
-    for attempt in range(retries + 1):
-        try:
-            resp = session.request(method, url, **kwargs)
-        except requests.ConnectTimeout as exc:
-            last_exc = exc
-        except (requests.ConnectionError, requests.Timeout) as exc:
-            if not resend_safe:
-                raise ProviderError(f"{method} {url} failed: {exc} (not sent again: the job may have "
-                                    "started and would be billed twice)") from exc
-            last_exc = exc
-        else:
-            if resp.status_code not in RETRY_STATUS or (not resend_safe and resp.status_code != 429):
-                return resp
-            last_exc = ProviderError(f"HTTP {resp.status_code}: {resp.text[:300]}")
-            retry_after = resp.headers.get("Retry-After")
-            if retry_after and retry_after.isdigit():
-                time.sleep(min(int(retry_after), 60))
-                continue
-        if attempt < retries:
-            time.sleep(backoff * (2 ** attempt))
-    raise ProviderError(f"{method} {url} failed after {retries + 1} attempts: {last_exc}")
-
-
-def check_response(resp: requests.Response, what: str) -> dict:
-    if resp.status_code >= 400:
-        raise ProviderError(f"{what}: HTTP {resp.status_code}: {resp.text[:500]}")
-    try:
-        return resp.json()
-    except ValueError as exc:
-        raise ProviderError(f"{what}: response is not JSON: {resp.text[:300]}") from exc
-
-
-def new_session(user_agent: str = "tomeloot/0.1") -> requests.Session:
-    s = requests.Session()
-    s.headers["User-Agent"] = user_agent
-    return s
-
+# ---------------------------------------------------------------- logging
 
 def setup_logging(verbose: bool) -> None:
     logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO,

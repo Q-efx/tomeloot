@@ -11,12 +11,13 @@ from pathlib import Path
 import pymupdf
 from PIL import Image
 
+from tomeloot.errors import UserError
 from tomeloot.imaging import background_step, make_background_remover, make_upscaler, upscale_step
 from tomeloot.manifest import read_manifest, write_manifest
 from tomeloot.models import Asset
 from tomeloot.naming import NameRegistry, clean_name, folder_for, safe_filename
 from tomeloot.pdf import DocumentIndex, extract_assets, parse_pages, render_page_preview, render_region
-from tomeloot.utils import UserError, log, save_image, thumbnail, with_ext
+from tomeloot.utils import log, save_image, thumbnail, with_ext
 from tomeloot.vision import PROMPT_VERSION, HeuristicVision, VisionRequest, build_prompt, make_vision_provider
 
 

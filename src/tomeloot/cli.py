@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
-import os
 import sys
 from pathlib import Path
 
 from tomeloot import __version__
-from tomeloot.config import (IMAGE_PROVIDERS, VISION_PROVIDERS, ConfigError, apply_cli_providers, load_config,
-                             provider_options)
-from tomeloot.utils import ProviderError, UserError, setup_logging
+from tomeloot.api import SERVICES, api_key
+from tomeloot.config import (BACKGROUND_PROVIDERS, UPSCALE_PROVIDERS, VISION_PROVIDERS, api_key_envs,
+                             apply_cli_providers, load_config, provider_options)
+from tomeloot.errors import ConfigError, ProviderError, UserError
+from tomeloot.utils import setup_logging
 
 EXAMPLE_CONFIG = Path(__file__).with_name("tomeloot.example.toml")
 
@@ -24,9 +25,9 @@ def _add_common(p: argparse.ArgumentParser) -> None:
     g.add_argument("-v", "--verbose", action="store_true")
     s = p.add_argument_group("providers per step (override the config)")
     s.add_argument("--vision", choices=VISION_PROVIDERS, help="who names and sorts the images")
-    s.add_argument("--map-upscale", choices=IMAGE_PROVIDERS)
-    s.add_argument("--portrait-upscale", choices=IMAGE_PROVIDERS)
-    s.add_argument("--portrait-background", choices=IMAGE_PROVIDERS)
+    s.add_argument("--map-upscale", choices=UPSCALE_PROVIDERS)
+    s.add_argument("--portrait-upscale", choices=UPSCALE_PROVIDERS)
+    s.add_argument("--portrait-background", choices=BACKGROUND_PROVIDERS)
     s.add_argument("--local", action="store_true", help="run every step locally")
 
 
@@ -83,8 +84,8 @@ def cmd_init(path: str) -> int:
         print(f"Wrote {target}")
     env = target.parent / ".env"
     if not env.exists():
-        env.write_text("# API keys (only needed for the providers you use)\nOPENROUTER_API_KEY=\nRUNWARE_API_KEY=\n"
-                       "MUAPI_API_KEY=\n", encoding="utf-8")
+        keys = "".join(f"{var}=\n" for var in api_key_envs().values())
+        env.write_text("# API keys (only needed for the providers you use)\n" + keys, encoding="utf-8")
         print(f"Wrote {env} - add your API keys there")
     return 0
 
@@ -124,12 +125,13 @@ def cmd_check(cfg: dict) -> int:
                 detail = f"rembg model {opts['model']}"
                 if importlib.util.find_spec("rembg") is None:
                     status, ok = 'missing rembg: pip install "tomeloot[local-background]"', False
-        else:
+        else:  # a remote API from api.SERVICES
             opts = provider_options(cfg, provider, kind, step)
             detail = opts.get("model") or opts.get("endpoint") or ""
-            env = opts.get("api_key_env", "")
-            if not (opts.get("api_key") or os.environ.get(env)):
-                status, ok = f"{env} is not set", False
+            try:
+                api_key(opts, provider)
+            except ConfigError:
+                status, ok = f"{opts.get('api_key_env')} is not set (see {SERVICES[provider].docs})", False
         mark = "ok " if status == "ok" else "!! "
         print(f"{mark}{label:<20} {provider:<11} {detail}")
         if status != "ok":

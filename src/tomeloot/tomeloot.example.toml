@@ -2,7 +2,7 @@
 # Anything left out uses the built-in default. API keys go in .env or environment variables.
 #
 # Each step picks its own provider:
-#   vision                (sorts and names images)   openrouter | local | heuristic
+#   vision                (sorts and names images)   openrouter | mixroute | local | heuristic
 #   maps.upscale                                     runware | muapi | local | none
 #   portraits.upscale                                runware | muapi | local | none
 #   portraits.background  (cut-out)                  runware | muapi | local | none
@@ -66,6 +66,10 @@ space = "_"                             # use " " to keep spaces in file names
 model = "google/gemini-3.1-flash-lite"  # any OpenRouter model that accepts images
 structured_output = true                # falls back automatically if a model doesn't support it
 # extra_body = { reasoning = { effort = "low" } }   # extra request fields, passed through as-is
+
+[mixroute]                              # OpenAI-compatible gateway to 250+ models (key: MIXROUTE_API_KEY)
+model = "gemini-3.5-flash-lite"         # exact name from the MixRoute model list; must accept images
+structured_output = true                # falls back automatically if a model doesn't support it
 
 [local.vision]                          # any OpenAI-compatible server
 base_url = "http://localhost:11434/v1"  # Ollama. LM Studio: http://localhost:1234/v1

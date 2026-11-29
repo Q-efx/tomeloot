@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from PIL import Image
 
-from tomeloot.config import api_key, provider_options
-from tomeloot.utils import ProviderError, log, split_alpha
+from tomeloot.api import connect
+from tomeloot.config import provider_options
+from tomeloot.errors import ProviderError
+from tomeloot.imaging.remote import BACKGROUND_REMOVERS, UPSCALERS
+from tomeloot.utils import log, split_alpha
 
 
 class Passthrough:
@@ -24,17 +27,9 @@ def make_upscaler(cfg: dict, step_cfg: dict):
     if provider == "local":
         from tomeloot.imaging.local import LocalUpscaler
         return LocalUpscaler(**opts)
-    if provider == "runware":
-        from tomeloot.imaging.runware import RunwareClient, RunwareUpscaler
-        client = RunwareClient(api_key(opts, "runware"), opts["base_url"], float(opts["timeout"]),
-                               float(opts["max_upload_mb"]), opts.get("api_style", "v2"))
-        return RunwareUpscaler(client, opts["model"], opts.get("allowed_factors", (2, 4)), opts.get("params"))
-    if provider == "muapi":
-        from tomeloot.imaging.muapi import MuapiClient, MuapiUpscaler
-        client = MuapiClient(api_key(opts, "muapi"), opts["base_url"], float(opts["timeout"]),
-                             float(opts["poll_interval"]), float(opts["max_upload_mb"]))
-        return MuapiUpscaler(client, opts["endpoint"], opts.get("factor_param", ""), opts.get("params"))
-    raise ProviderError(f"unknown upscale provider {provider!r}")
+    if provider not in UPSCALERS:
+        raise ProviderError(f"unknown upscale provider {provider!r}")
+    return UPSCALERS[provider](connect(provider, opts), opts)
 
 
 def make_background_remover(cfg: dict, step_cfg: dict):
@@ -45,17 +40,9 @@ def make_background_remover(cfg: dict, step_cfg: dict):
     if provider == "local":
         from tomeloot.imaging.local import LocalBackgroundRemover
         return LocalBackgroundRemover(**opts)
-    if provider == "runware":
-        from tomeloot.imaging.runware import RunwareBackgroundRemover, RunwareClient
-        client = RunwareClient(api_key(opts, "runware"), opts["base_url"], float(opts["timeout"]),
-                               float(opts["max_upload_mb"]), opts.get("api_style", "v2"))
-        return RunwareBackgroundRemover(client, opts["model"], opts.get("params"))
-    if provider == "muapi":
-        from tomeloot.imaging.muapi import MuapiBackgroundRemover, MuapiClient
-        client = MuapiClient(api_key(opts, "muapi"), opts["base_url"], float(opts["timeout"]),
-                             float(opts["poll_interval"]), float(opts["max_upload_mb"]))
-        return MuapiBackgroundRemover(client, opts["endpoint"], opts.get("params"))
-    raise ProviderError(f"unknown background provider {provider!r}")
+    if provider not in BACKGROUND_REMOVERS:
+        raise ProviderError(f"unknown background provider {provider!r}")
+    return BACKGROUND_REMOVERS[provider](connect(provider, opts), opts)
 
 
 def upscale_step(img: Image.Image, upscaler, step_cfg: dict) -> tuple[Image.Image, float, str]:

@@ -12,12 +12,14 @@ import requests
 from PIL import Image
 
 from make_sample_pdf import _jpg, html, make_portrait
+from tomeloot.api.http import http_request
+from tomeloot.api.muapi import _cost_usd
 from tomeloot.cli import main
 from tomeloot.config import load_config, provider_options
-from tomeloot.imaging.muapi import _cost_usd
+from tomeloot.errors import ProviderError
 from tomeloot.models import Asset
 from tomeloot.pdf import DocumentIndex, extract_assets
-from tomeloot.utils import ProviderError, http_request, save_image, with_ext
+from tomeloot.utils import save_image, with_ext
 from tomeloot.vision import VisionRequest, make_vision_provider
 
 OFFLINE = ["--vision", "heuristic", "--map-upscale", "none", "--portrait-upscale", "none",
@@ -174,7 +176,7 @@ def test_paid_requests_are_not_sent_twice():
 
 def test_runware_task_still_processing_is_polled(sample_pdf, tmp_path, monkeypatch, fake_api, api_overrides):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("tomeloot.imaging.runware.time", SimpleNamespace(monotonic=time.monotonic, sleep=lambda s: None))
+    monkeypatch.setattr("tomeloot.api.runware.time", SimpleNamespace(monotonic=time.monotonic, sleep=lambda s: None))
     fake_api.state.runware_slow = True
     sets = [x for o in api_overrides for x in ("--set", o)]
     rc = main(["run", str(sample_pdf), "-o", "out", "--pages", "2", "--vision", "heuristic", "--map-upscale", "runware",

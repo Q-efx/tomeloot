@@ -1,4 +1,4 @@
-"""A local stand-in for the Runware, MuAPI and OpenRouter APIs, following their documented formats.
+"""A local stand-in for the Runware, MuAPI, OpenRouter and MixRoute APIs, following their documented formats.
 
 Used by the tests so the HTTP code paths run without API keys or network access.
 """
@@ -19,6 +19,15 @@ from PIL import Image
 
 KEY = "test-key"
 
+# where each remote provider lives on the fake server (its base_url without the host)
+BASE_PATHS = {
+    "openrouter": "/openrouter/api/v1",
+    "mixroute": "/mixroute/v1",
+    "runware": "/runware/v1",
+    "muapi": "/muapi/api/v1",
+}
+CHAT_PATHS = {BASE_PATHS[name] + "/chat/completions" for name in ("openrouter", "mixroute")}
+
 
 class State:
     def __init__(self):
@@ -28,6 +37,7 @@ class State:
         self.leaked_key_to_cdn = False
         self.reject_json_schema = False
         self.vision_bodies: list[dict] = []
+        self.vision_headers: list[dict] = []
         self.reject_all_chat = False  # every chat request is a 400, whatever the response_format
         self.runware_slow = False  # answer "processing" first, like a sync request that passed 120 s
         self.runware_pending: dict[str, dict] = {}
@@ -92,7 +102,7 @@ def make_handler(state: State, base_url_holder: dict):
                 if job["polls"] < 2:
                     return self._send(200, {"id": m.group(1), "status": "processing", "outputs": []})
                 return self._send(200, {"id": m.group(1), "status": "completed", "outputs": [job["output"]]})
-            if self.path.startswith("/openrouter/api/v1/models"):
+            if self.path.startswith(("/openrouter/api/v1/models", "/mixroute/v1/models")):
                 return self._send(200, {"data": []})
             self._send(404, {"error": "not found"})
 
@@ -105,7 +115,7 @@ def make_handler(state: State, base_url_holder: dict):
                 return self._muapi_upload()
             if self.path.startswith("/muapi/api/v1/"):
                 return self._muapi_submit(self.path.rsplit("/", 1)[-1])
-            if self.path == "/openrouter/api/v1/chat/completions":
+            if self.path in CHAT_PATHS:  # OpenRouter and MixRoute speak the same OpenAI format
                 return self._chat()
             self._send(404, {"error": "not found"})
 
@@ -172,6 +182,7 @@ def make_handler(state: State, base_url_holder: dict):
                 return self._send(401, {"error": {"message": "bad key"}})
             body = json.loads(self._body())
             state.vision_bodies.append(body)
+            state.vision_headers.append(dict(self.headers))
             rf = body.get("response_format", {})
             if state.reject_all_chat:
                 return self._send(400, {"error": {"message": "image could not be processed"}})

@@ -1,4 +1,5 @@
-"""Vision providers: OpenRouter, a local OpenAI-compatible server, or a no-AI heuristic."""
+"""Vision providers: a chat model behind an OpenAI-compatible API (OpenRouter, MixRoute, a local
+server), or a no-AI heuristic."""
 
 from __future__ import annotations
 
@@ -7,10 +8,12 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from tomeloot.config import api_key, provider_options
+from tomeloot.api import ApiError, ChatClient, connect
+from tomeloot.config import provider_options
+from tomeloot.errors import ProviderError
 from tomeloot.models import Asset, Classification
 from tomeloot.naming import clean_name
-from tomeloot.utils import ProviderError, check_response, http_request, log, new_session, to_data_uri
+from tomeloot.utils import log, to_data_uri
 from tomeloot.vision.prompt import SCHEMA, SYSTEM, parse_json_loose
 
 
@@ -23,22 +26,16 @@ class VisionRequest:
 
 
 class OpenAICompatibleVision:
-    """Chat Completions with image parts. Works with OpenRouter, Ollama, LM Studio, llama.cpp, vLLM."""
+    """Asks a vision model through any OpenAI-compatible Chat Completions API (see ``api.ChatClient``)."""
 
-    def __init__(self, name: str, base_url: str, model: str, key: str, *, structured_output: bool = True,
-                 temperature: float = 0, max_tokens: int = 2000, timeout: float = 120,
-                 extra_headers: dict | None = None, extra_body: dict | None = None):
+    def __init__(self, name: str, client: ChatClient, model: str, *, structured_output: bool = True,
+                 temperature: float = 0, max_tokens: int = 2000, extra_body: dict | None = None):
         self.name = name
-        self.url = base_url.rstrip("/") + "/chat/completions"
+        self.client = client
         self.model = model
-        self.key = key
-        self.structured = structured_output
         self.temperature = temperature
         self.max_tokens = max_tokens
-        self.timeout = timeout
-        self.extra_headers = extra_headers or {}
         self.extra_body = extra_body or {}
-        self.session = new_session()
         self._format_mode = "json_schema" if structured_output else "none"
 
     @property
@@ -66,34 +63,24 @@ class OpenAICompatibleVision:
         return body
 
     def classify(self, req: VisionRequest) -> Classification:
-        headers = {"Authorization": f"Bearer {self.key}", **self.extra_headers}
         mode = self._format_mode
         while True:
-            resp = http_request(self.session, "POST", self.url, json=self._body(req, mode), headers=headers,
-                                timeout=self.timeout)
-            if resp.status_code in (400, 422) and mode != "none":
+            try:
+                content = self.client.complete(self._body(req, mode), f"{self.name} vision")
+                break
+            except ApiError as exc:
+                if exc.status not in (400, 422) or mode == "none":
+                    raise
                 # maybe the model does not support this response_format: step down and retry
                 log.debug("%s: HTTP %s with response_format %s (%s), retrying without", self.name,
-                          resp.status_code, mode, resp.text[:200])
+                          exc.status, mode, exc.text[:200])
                 mode = "json_object" if mode == "json_schema" else "none"
-                continue
-            data = check_response(resp, f"{self.name} vision")
-            break
         if mode != self._format_mode:
             # Only now is it known that the format was the problem. A 400 for another reason (a bad
             # image, say) fails in every mode and must not switch structured output off for the run.
             log.info("%s: %s does not accept response_format %s, using %s from now on", self.name,
                      self.model, self._format_mode, mode)
             self._format_mode = mode
-        if "error" in data:
-            raise ProviderError(f"{self.name}: {data['error']}")
-        try:
-            message = data["choices"][0]["message"]
-        except (KeyError, IndexError, TypeError) as exc:
-            raise ProviderError(f"{self.name}: unexpected reply {str(data)[:300]}") from exc
-        content = message.get("content") or ""
-        if isinstance(content, list):  # some servers return content parts
-            content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
         try:
             parsed = parse_json_loose(content)
         except ValueError as exc:
@@ -132,19 +119,14 @@ def make_vision_provider(cfg: dict):
     provider = cfg["vision"]["provider"]
     if provider == "heuristic":
         return HeuristicVision()
-    if provider == "openrouter":
-        opts = provider_options(cfg, "openrouter", "vision", cfg["vision"])
-        headers = {"HTTP-Referer": "https://github.com/tomeloot/tomeloot", "X-Title": "tomeloot"}
-        return OpenAICompatibleVision(
-            "openrouter", opts["base_url"], opts["model"], api_key(opts, "openrouter"),
-            structured_output=bool(opts.get("structured_output", True)),
-            temperature=float(opts.get("temperature", 0)), max_tokens=int(opts.get("max_tokens", 2000)),
-            timeout=float(opts.get("timeout", 120)), extra_headers=headers, extra_body=opts.get("extra_body"))
-    if provider == "local":
-        opts = provider_options(cfg, "local", "vision", cfg["vision"])
-        return OpenAICompatibleVision(
-            "local", opts["base_url"], opts["model"], str(opts.get("api_key") or "local"),
-            structured_output=bool(opts.get("structured_output", True)),
-            temperature=float(opts.get("temperature", 0)), max_tokens=int(opts.get("max_tokens", 2000)),
-            timeout=float(opts.get("timeout", 300)), extra_body=opts.get("extra_body"))
-    raise ProviderError(f"unknown vision provider {provider!r}")
+    opts = provider_options(cfg, provider, "vision", cfg["vision"])
+    if provider == "local":  # your own server: no account, any key it accepts
+        client = ChatClient.from_options(opts, str(opts.get("api_key") or "local"))
+    else:  # a remote API from api.SERVICES; ConfigError if its key is missing
+        client = connect(provider, opts)
+    if not isinstance(client, ChatClient):
+        raise ProviderError(f"{provider} cannot be used for vision")
+    return OpenAICompatibleVision(
+        provider, client, opts["model"], structured_output=bool(opts.get("structured_output", True)),
+        temperature=float(opts.get("temperature", 0)), max_tokens=int(opts.get("max_tokens", 2000)),
+        extra_body=opts.get("extra_body"))

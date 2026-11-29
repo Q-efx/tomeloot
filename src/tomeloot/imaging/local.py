@@ -11,7 +11,9 @@ from pathlib import Path
 
 from PIL import Image
 
-from tomeloot.utils import ProviderError, http_request, log, new_session
+from tomeloot.api.http import http_request, new_session
+from tomeloot.errors import ProviderError
+from tomeloot.utils import log
 
 KNOWN_UPSCALE_MODELS = {
     "RealESRGAN_x4plus": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth",

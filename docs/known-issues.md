@@ -64,7 +64,7 @@ silently in the default configuration.
 
 ## 7. Placeholder project URLs
 
-- **Where:** `src/tomeloot/vision/providers.py` (`HTTP-Referer: https://github.com/tomeloot/tomeloot`),
+- **Where:** `src/tomeloot/api/services.py` (`HTTP-Referer: https://github.com/tomeloot/tomeloot`),
   `pyproject.toml` (`YOUR-USER` in the URLs, `Your Name` as author)
 - **What happens:** OpenRouter requests are attributed to a GitHub address that may not belong to
   this project, and the package metadata still has template values.
