@@ -35,7 +35,7 @@ class RunwareUpscaler:
 
 
 class RunwareBackgroundRemover:
-    def __init__(self, client: RunwareClient, model: str = "runware:112@5", params: dict | None = None):
+    def __init__(self, client: RunwareClient, model: str = "bria:2@1", params: dict | None = None):
         self.client = client
         self.model = model
         self.params = params or {}

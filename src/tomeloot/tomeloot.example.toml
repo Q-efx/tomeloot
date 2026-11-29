@@ -92,7 +92,8 @@ model = "runware:504@1"                 # Real-ESRGAN on Runware
 allowed_factors = [2, 4]
 
 [runware.background]
-model = "runware:112@5"                 # BiRefNet General on Runware
+model = "bria:2@1"                      # Bria RMBG 2.0 on Runware, $0.018 per image
+                                        # runware:112@5 = BiRefNet General, $0.0006 (30x cheaper, harder edges)
 
 [muapi.upscale]
 endpoint = "ai-image-upscale"           # or "seedvr2-image-upscale", "topaz-image-upscale"

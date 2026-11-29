@@ -72,7 +72,7 @@ def test_provider_options_merge_order(tmp_path, monkeypatch):
     assert provider_options(cfg, "runware", "upscale", cfg["portraits"]["upscale"])["model"] == "portrait-model"
     assert provider_options(cfg, "runware", "upscale", cfg["maps"]["upscale"])["model"] == "global-model"
     opts = provider_options(cfg, "runware", "background")
-    assert opts["base_url"] == "https://api.runware.ai/v1" and opts["model"] == "runware:112@5"
+    assert opts["base_url"] == "https://api.runware.ai/v1" and opts["model"] == "bria:2@1"
     assert provider_options(cfg, "local", "vision")["model"] == "qwen3-vl:8b"
 
 

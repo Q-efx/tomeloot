@@ -168,13 +168,13 @@ model = "gemini-3.5-flash-lite"
 
 **Local vision.** Any OpenAI-compatible server: [Ollama](https://ollama.com) (`http://localhost:11434/v1`, default model `qwen3-vl:8b`), LM Studio (`http://localhost:1234/v1`), llama.cpp server, vLLM.
 
-**Runware.** Uses the `upscale` and `removeBackground` tasks. Defaults are Real-ESRGAN (`runware:504@1`) and BiRefNet General (`runware:112@5`). Images are sent inline, so nothing needs to be hosted. Set `api_style = "legacy"` for the older `imageUpscale` / `imageBackgroundRemoval` task names. Costs reported by Runware are recorded in the manifest.
+**Runware.** Uses the `upscale` and `removeBackground` tasks. Defaults are Real-ESRGAN (`runware:504@1`) and Bria RMBG 2.0 (`bria:2@1`, $0.018 per image). For cut-outs at $0.0006, set `[runware.background] model = "runware:112@5"` (BiRefNet General); it cuts nearly as well but with harder edges on smoke and glow. Images are sent inline, so nothing needs to be hosted. Set `api_style = "legacy"` for the older `imageUpscale` / `imageBackgroundRemoval` task names. Costs reported by Runware are recorded in the manifest.
 
 **MuAPI.** Uploads the image, submits it to an endpoint and polls for the result. Defaults are `ai-image-upscale` and `ai-background-remover`; `seedvr2-image-upscale` and `topaz-image-upscale` also work. Extra request fields go in `params`.
 
 **Local upscaling.** Uses [spandrel](https://github.com/chaiNNer-org/spandrel), so any ESRGAN-family model works: Real-ESRGAN, 4x-UltraSharp, models from [OpenModelDB](https://openmodeldb.info) … Built-in names (downloaded on first use) are `RealESRGAN_x4plus`, `RealESRGAN_x4plus_anime_6B` (good for illustrations) and `RealESRGAN_x2plus`. Or give a path or URL to a `.pth` / `.safetensors` file. Large images are processed in tiles; lower `tile` if you run out of VRAM.
 
-**Local background removal.** Uses [rembg](https://github.com/danielgatis/rembg). `auto` picks `birefnet-general` with a CUDA GPU and `isnet-general-use` on CPU. BiRefNet needs over 6 GB of RAM on CPU. Other good choices: `birefnet-portrait`, `isnet-anime` (illustrations), `bria-rmbg`.
+**Local background removal.** Uses [rembg](https://github.com/danielgatis/rembg). `auto` picks `birefnet-general` with a CUDA GPU and `isnet-general-use` on CPU. BiRefNet needs over 6 GB of RAM on CPU. Other good choices: `birefnet-portrait`, `isnet-anime` (illustrations), `bria-rmbg` (RMBG 2.0; its weights are licensed for non-commercial use only).
 
 ### Naming
 

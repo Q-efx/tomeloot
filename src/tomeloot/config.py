@@ -129,7 +129,9 @@ DEFAULTS: dict[str, Any] = {
         "max_upload_mb": 9.5,
         "api_style": "v2",  # v2 (taskType upscale/removeBackground) | legacy (imageUpscale/...)
         "upscale": {"model": "runware:504@1", "allowed_factors": [2, 4], "params": {}},
-        "background": {"model": "runware:112@5", "params": {}},
+        # Bria RMBG 2.0 ($0.018/image): softest edges on smoke, hair and glow. runware:112@5 is
+        # BiRefNet General, 30x cheaper ($0.0006) and nearly as good on clean outlines.
+        "background": {"model": "bria:2@1", "params": {}},
     },
     "muapi": {
         "api_key_env": "MUAPI_API_KEY",
