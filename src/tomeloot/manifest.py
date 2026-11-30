@@ -11,8 +11,8 @@ from pathlib import Path
 from tomeloot.models import Asset
 
 CSV_COLUMNS = ["id", "keep", "type", "name", "confidence", "page", "size", "transparent", "original", "outputs",
-               "status", "cost", "caption", "heading", "reason"]
-EDITABLE = ("keep", "type", "name")
+               "status", "cost", "caption", "heading", "reason", "framing", "scene"]
+EDITABLE = ("keep", "type", "name", "framing", "scene")
 TRUE = {"yes", "y", "true", "1", "x", "keep"}
 
 
@@ -36,6 +36,7 @@ def write_manifest(book_dir: Path, meta: dict, assets: list[Asset], backup: bool
                 "transparent": "yes" if a.has_alpha else "no", "original": a.original,
                 "outputs": " ; ".join(a.outputs), "status": a.status, "cost": f"{a.cost:.4f}" if a.cost else "",
                 "caption": a.caption, "heading": a.heading, "reason": a.reason,
+                "framing": a.framing, "scene": a.scene,
             })
 
 
@@ -73,4 +74,9 @@ def read_manifest(path: Path) -> tuple[Path, dict, list[Asset]]:
                 a.type = row["type"].strip().lower()
             if row.get("name") is not None:
                 a.name = row["name"].strip()
+            # absent in a CSV written before backdrops existed: keep what the JSON has
+            if row.get("framing") is not None:
+                a.framing = row["framing"].strip().lower()
+            if row.get("scene") is not None:
+                a.scene = " ".join(row["scene"].split())
     return book_dir, data, assets

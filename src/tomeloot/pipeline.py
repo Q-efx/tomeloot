@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import time
@@ -11,14 +12,20 @@ from pathlib import Path
 import pymupdf
 from PIL import Image
 
-from tomeloot.errors import UserError
-from tomeloot.imaging import background_step, make_background_remover, make_upscaler, upscale_step
+from tomeloot.errors import ConfigError, UserError
+from tomeloot.imaging import (backdrop_key, background_step, make_backdrop, make_backdrop_painter,
+                              make_background_remover, make_upscaler, upscale_step)
 from tomeloot.manifest import read_manifest, write_manifest
 from tomeloot.models import Asset
 from tomeloot.naming import NameRegistry, clean_name, folder_for, safe_filename
 from tomeloot.pdf import DocumentIndex, extract_assets, parse_pages, render_page_preview, render_region
+from tomeloot.styles import resolve_style
 from tomeloot.utils import log, save_image, thumbnail, with_ext
-from tomeloot.vision import PROMPT_VERSION, HeuristicVision, VisionRequest, build_prompt, make_vision_provider
+from tomeloot.vision import (PROMPT_VERSION, SCENE_VERSION, HeuristicVision, Scene, VisionRequest, build_prompt,
+                             build_scene_prompt, fallback_scene, make_vision_provider)
+
+# Status of a portrait whose cut-out is saved but whose backdrop failed: the next run only retries the backdrop.
+BACKDROP_FAILED = "error: backdrop failed"
 
 
 class VisionCache:
@@ -78,6 +85,9 @@ class Pipeline:
         for a in assets:
             a.keep = a.type in map_types or a.type in portrait_types
         self._carry_over_edits(book_dir, assets, map_types | portrait_types)
+        if self.cfg["portraits"]["backdrop"]["provider"] != "none":
+            self._describe_scenes([a for a in assets if a.keep and a.type in portrait_types], book_dir, provider,
+                                  index.title)
         meta = {"pdf": str(pdf_path), "book": index.title, "book_slug": book_slug, "page_count": len(doc),
                 "vision": provider.cache_key, "kept_types": sorted(map_types | portrait_types),
                 "characters": index.character_candidates(), "places": index.place_candidates()}
@@ -166,10 +176,67 @@ class Pipeline:
                 a.keep = prev.keep
             if relabeled or keep_edited:
                 kept += 1
-            if prev.status.startswith("done") and (a.type, a.name) == (prev.type, prev.name):
+            a.framing, a.scene = prev.framing, prev.scene  # written for this very image; maybe edited by hand
+            if (prev.status.startswith(("done", BACKDROP_FAILED)) and (a.type, a.name) == (prev.type, prev.name)):
                 a.outputs, a.status, a.cost = prev.outputs, prev.status, prev.cost
+                a.backdrop_key = prev.backdrop_key
         if kept:
             log.info("Kept %d manual edits from the previous manifest.csv", kept)
+
+    def _describe_scenes(self, assets: list[Asset], book_dir: Path, provider, book_title: str) -> None:
+        """Write the backdrop scene (and framing) for portraits that have none yet. An empty scene in
+        manifest.csv is written again; one you typed is kept."""
+        todo = [a for a in assets if not a.scene]
+        if not todo:
+            return
+        vcfg = self.cfg["vision"]
+        hint = " ".join(str(self.cfg["portraits"]["backdrop"].get("hint") or "").split())
+        style = resolve_style(self.cfg["portraits"]["backdrop"])
+        if isinstance(provider, HeuristicVision):
+            for a in todo:
+                a.scene = fallback_scene(a, hint, style).scene
+            log.info("Backdrop scenes: %d generic ones (no vision model); write your own in manifest.csv", len(todo))
+            return
+        cache = VisionCache(book_dir / ".cache" / "vision.json", bool(vcfg["cache"]))
+        # the hint and the style's world steer the scene writer: a change writes the scenes again
+        steer = "\x1f".join(x for x in (hint, style.genre, style.art and "no-art") if x)
+        tag = f":{hashlib.sha1(steer.encode('utf-8')).hexdigest()[:8]}" if steer else ""
+        done = 0
+        lock = threading.Lock()
+
+        def work(asset: Asset) -> Scene:
+            key = f"scene:{asset.sha1}:{provider.cache_key}:s{SCENE_VERSION}{tag}"
+            cached = cache.get(key)
+            if cached:
+                return Scene.coerce(cached)
+            img = Image.open(book_dir / asset.original)  # the original: it may show more of the setting
+            prompt = build_scene_prompt(asset, book_title, hint, style)
+            scene = provider.describe_scene(VisionRequest(asset, prompt, thumbnail(img, int(vcfg["image_max_side"]))))
+            if not scene.scene:
+                raise ValueError("the model wrote no scene")
+            cache.put(key, {"framing": scene.framing, "setting": scene.setting, "scene": scene.scene})
+            return scene
+
+        log.info("Writing backdrop scenes for %d portraits with %s ...", len(todo), provider.cache_key)
+        with ThreadPoolExecutor(max_workers=max(1, int(vcfg["concurrency"]))) as pool:
+            futures = {pool.submit(work, a): a for a in todo}
+            try:
+                for fut in as_completed(futures):
+                    a = futures[fut]
+                    try:
+                        scene = fut.result()
+                    except Exception as exc:  # left empty: tried again on the next run, generic until then
+                        log.warning("%s: scene writer failed (%s); tried again on the next run", a.id, exc)
+                        continue
+                    a.scene = scene.scene
+                    a.framing = a.framing or scene.framing
+                    with lock:
+                        done += 1
+                        log.info("[%d/%d] %s %r: %s, %s", done, len(todo), a.id, a.name, a.framing or "framing ?",
+                                 scene.setting or a.scene[:60])
+            except KeyboardInterrupt:
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
 
     @staticmethod
     def _print_scan_summary(assets: list[Asset], book_dir: Path) -> None:
@@ -200,6 +267,16 @@ class Pipeline:
         map_up = make_upscaler(cfg, cfg["maps"]["upscale"]) if need_maps else None
         por_up = make_upscaler(cfg, cfg["portraits"]["upscale"]) if need_portraits else None
         por_bg = make_background_remover(cfg, cfg["portraits"]["background"]) if need_portraits else None
+        painter = make_backdrop_painter(cfg, cfg["portraits"]["backdrop"]) if need_portraits else None
+        if painter is not None:
+            portraits = [a for a in todo if a.type in portrait_types]
+            if any(not a.scene for a in portraits):  # made a portrait after the scan, or scanned without backdrops
+                try:
+                    writer = make_vision_provider(cfg)
+                except ConfigError as exc:
+                    log.warning("Cannot write backdrop scenes with the vision provider (%s); using generic ones", exc)
+                    writer = HeuristicVision()
+                self._describe_scenes(portraits, book_dir, writer, meta.get("book") or book_dir.name)
 
         doc = None
         if need_maps and cfg["maps"]["source"] != "embedded":
@@ -217,9 +294,9 @@ class Pipeline:
             stem = registry.stem(folder, name=a.name, type=a.type, page=a.page, index=a.index)
             plan.append((a, folder, stem))
 
-        log.info("Processing %d images (maps: %s, portraits: upscale %s, background %s)", len(plan),
+        log.info("Processing %d images (maps: %s, portraits: upscale %s, background %s, backdrop %s)", len(plan),
                  cfg["maps"]["upscale"]["provider"], cfg["portraits"]["upscale"]["provider"],
-                 cfg["portraits"]["background"]["provider"])
+                 cfg["portraits"]["background"]["provider"], cfg["portraits"]["backdrop"]["provider"])
         counter = {"n": 0}
         lock = threading.Lock()
 
@@ -228,7 +305,7 @@ class Pipeline:
             if a.type in map_types:
                 self._process_map(a, book_dir, folder, stem, map_up, doc, force)
             else:
-                self._process_portrait(a, book_dir, folder, stem, por_up, por_bg, force)
+                self._process_portrait(a, book_dir, folder, stem, por_up, por_bg, painter, force)
 
         with ThreadPoolExecutor(max_workers=max(1, int(cfg["pipeline"]["concurrency"]))) as pool:
             futures = {pool.submit(work, item): item[0] for item in plan}
@@ -296,22 +373,61 @@ class Pipeline:
         a.outputs, a.cost = outputs, cost
         a.status = "done: " + "; ".join(dict.fromkeys(notes))
 
-    def _process_portrait(self, a: Asset, book_dir: Path, folder: str, stem: str, upscaler, remover,
+    def _process_portrait(self, a: Asset, book_dir: Path, folder: str, stem: str, upscaler, remover, painter,
                           force: bool) -> None:
         pcfg = self.cfg["portraits"]
-        fmt = pcfg["format"]
-        path = book_dir / folder / stem
-        if self._existing(a, [with_ext(path, fmt)], book_dir, force):
-            return
-        img = Image.open(book_dir / a.original)
-        img.load()
-        if pcfg["order"] == "upscale_then_remove":
-            img, c1, n1 = upscale_step(img, upscaler, pcfg["upscale"])
-            img, c2, n2 = background_step(img, remover, a.has_alpha, pcfg["background"])
+        bcfg = pcfg["backdrop"]
+        cut_path = with_ext(book_dir / folder / stem, pcfg["format"])
+        cut_rel = _rel(cut_path, book_dir)
+        cut_done = (not force and cut_path.is_file() and cut_rel in a.outputs
+                    and a.status.startswith(("done", BACKDROP_FAILED)))
+        if painter is None:
+            if cut_done:
+                if a.status.startswith(BACKDROP_FAILED):  # backdrops were switched off since
+                    a.outputs, a.status = [cut_rel], "done: cut-out from an earlier run"
+                return
         else:
-            img, c1, n1 = background_step(img, remover, a.has_alpha, pcfg["background"])
-            img, c2, n2 = upscale_step(img, upscaler, pcfg["upscale"])
-        saved = save_image(img, path, fmt, int(pcfg["quality"]))
-        a.outputs = [str(saved.relative_to(book_dir)).replace("\\", "/")]
-        a.cost = c1 + c2
-        a.status = f"done: {n1}; {n2}"
+            bd_base = book_dir / folder / f"{stem}{bcfg['suffix']}"
+            key = backdrop_key(bcfg, painter.model(bcfg["mode"]), a.scene, a.framing,
+                               _rel(with_ext(bd_base, bcfg["format"]), book_dir))
+            if (cut_done and a.status.startswith("done") and a.backdrop_key == key
+                    and all((book_dir / o).is_file() for o in a.outputs)):
+                return
+
+        if cut_done:  # only the backdrop is (re)made: the cut-out from the last run is used as it is
+            img = Image.open(cut_path)
+            img.load()
+            notes, cost = ["cut-out from an earlier run"], a.cost
+        else:
+            img = Image.open(book_dir / a.original)
+            img.load()
+            if pcfg["order"] == "upscale_then_remove":
+                img, c1, n1 = upscale_step(img, upscaler, pcfg["upscale"])
+                img, c2, n2 = background_step(img, remover, a.has_alpha, pcfg["background"])
+            else:
+                img, c1, n1 = background_step(img, remover, a.has_alpha, pcfg["background"])
+                img, c2, n2 = upscale_step(img, upscaler, pcfg["upscale"])
+            save_image(img, book_dir / folder / stem, pcfg["format"], int(pcfg["quality"]))
+            notes, cost = [n1, n2], c1 + c2
+        # recorded before the backdrop, so a backdrop that fails does not cost the cut-out again
+        a.outputs, a.cost, a.backdrop_key = [cut_rel], cost, ""
+        a.status = "done: " + "; ".join(notes)
+        if painter is None:
+            return
+        hint = " ".join(str(bcfg.get("hint") or "").split())
+        scene = a.scene or fallback_scene(a, hint, resolve_style(bcfg)).scene  # the scene writer failed
+        try:
+            out, c3, n3 = make_backdrop(img, painter, scene, a.framing, bcfg)
+        except Exception as exc:
+            a.status = f"{BACKDROP_FAILED}: {exc}"
+            log.error("%s: backdrop failed: %s", a.id, exc)
+            return
+        if out is not None:
+            saved = save_image(out, bd_base, bcfg["format"], int(bcfg["quality"]))
+            a.outputs.append(_rel(saved, book_dir))
+        a.cost, a.backdrop_key = cost + c3, key
+        a.status = "done: " + "; ".join([*notes, n3])
+
+
+def _rel(path: Path, book_dir: Path) -> str:
+    return str(path.relative_to(book_dir)).replace("\\", "/")

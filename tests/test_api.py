@@ -10,9 +10,10 @@ from tomeloot.api import SERVICES, ApiClient, ChatClient, MuapiClient, connect, 
 from tomeloot.cli import main
 from tomeloot.config import DEFAULTS, api_key_envs, load_config, provider_options
 from tomeloot.errors import ConfigError
-from tomeloot.imaging.remote import BACKGROUND_REMOVERS, UPSCALERS
+from tomeloot.imaging.remote import BACKDROP_PAINTERS, BACKGROUND_REMOVERS, UPSCALERS
 
-NO_IMAGE_STEPS = ["--map-upscale", "none", "--portrait-upscale", "none", "--portrait-background", "none"]
+NO_IMAGE_STEPS = ["--map-upscale", "none", "--portrait-upscale", "none", "--portrait-background", "none",
+                  "--portrait-backdrop", "none"]
 
 
 def _rows(book_dir):
@@ -37,6 +38,8 @@ def test_every_service_is_wired_up():
             assert name in UPSCALERS, name
         if "background" in service.kinds:
             assert name in BACKGROUND_REMOVERS, name
+        if "backdrop" in service.kinds:
+            assert name in BACKDROP_PAINTERS, name
     assert len(set(api_key_envs().values())) == len(SERVICES)  # every API has its own key
 
 

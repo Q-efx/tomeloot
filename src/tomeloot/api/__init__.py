@@ -13,7 +13,7 @@ Adding a provider:
   1. Reuse a client (any OpenAI-compatible API is a ChatClient) or subclass ApiClient.
   2. Add a Service to SERVICES.
   3. Add a table for it to config.DEFAULTS with at least ``api_key_env`` and ``base_url``.
-  4. For image steps, add an adapter in imaging/remote.py.
+  4. For image steps, add an adapter in imaging/remote.py (UPSCALERS, BACKGROUND_REMOVERS, BACKDROP_PAINTERS).
 The command-line choices, ``tomeloot check`` and the .env written by ``tomeloot init`` follow.
 """
 

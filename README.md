@@ -1,8 +1,8 @@
 # tomeloot
 
-Turn TTRPG PDFs into named, upscaled maps and transparent NPC portraits.
+Turn TTRPG PDFs into named, upscaled maps and transparent NPC portraits, optionally with a matching scene painted behind each portrait.
 
-`tomeloot` pulls the artwork out of an adventure or sourcebook PDF and sorts maps from character portraits. It names every file from the book's own text (captions, headings, stat blocks, bold names), then upscales the maps and upscales and cuts out the portraits.
+`tomeloot` pulls the artwork out of an adventure or sourcebook PDF and sorts maps from character portraits. It names every file from the book's own text (captions, headings, stat blocks, bold names), then upscales the maps and upscales and cuts out the portraits. If you turn on backdrops, each portrait also gets a copy in front of a background that fits where the book places the character, in Foundry VTT's 2:3 portrait format.
 
 ```
 my-adventure/
@@ -11,6 +11,7 @@ my-adventure/
 │   └── Harbour_District.webp
 ├── npcs/
 │   ├── Captain_Vela_Thorne.png      ← upscaled, transparent background
+│   ├── Captain_Vela_Thorne_backdrop.webp  ← optional: the same art in front of her harbour, 2:3
 │   └── Brother_Aldous.png
 ├── _originals/                      ← every extracted image, untouched
 ├── manifest.csv                     ← review and fix names here
@@ -25,6 +26,7 @@ my-adventure/
 | Map upscaling | `runware`, `muapi`, `local`, `none` |
 | Portrait upscaling | `runware`, `muapi`, `local`, `none` |
 | Portrait background removal | `runware`, `muapi`, `local`, `none` |
+| Portrait backdrop (painted scene behind the cut-out, off by default) | `runware`, `none` |
 
 For example: vision on OpenRouter, maps upscaled locally on your GPU, portraits upscaled on Runware and cut out locally.
 
@@ -36,10 +38,10 @@ Requires Python 3.10+.
 
 ```bash
 # cloud providers only (small install)
-pip install "git+https://github.com/YOUR-USER/tomeloot"
+pip install "git+https://github.com/Q-efx/tomeloot"
 
 # with local upscaling and background removal
-pip install "tomeloot[local] @ git+https://github.com/YOUR-USER/tomeloot"
+pip install "tomeloot[local] @ git+https://github.com/Q-efx/tomeloot"
 ```
 
 For local processing on an NVIDIA GPU, install the CUDA build of PyTorch first ([pytorch.org](https://pytorch.org/get-started/locally/)), then use `rembg[gpu]` instead of the CPU build. Without a GPU, everything still works, just more slowly.
@@ -91,6 +93,7 @@ tomeloot process tomeloot-output/my-adventure
 4. **Process.**
    - Maps: upscale, then save (WebP by default; big maps stay small).
    - Portraits: upscale, then remove the background, then save as a PNG with transparency. Portraits that are already transparent in the PDF skip the cut-out.
+   - Backdrops (if turned on): the cut-out is placed on a 2:3 canvas and an image model paints the scene around it. See [Backdrops](#backdrops).
 
 ## Configuration
 
@@ -141,6 +144,57 @@ tomeloot run book.pdf --vision local --map-upscale runware --portrait-background
 tomeloot run book.pdf --set maps.upscale.factor=2 --set 'naming.template="{page:03d}_{name}"'
 ```
 
+### Backdrops
+
+With backdrops on, every portrait also gets `<name>_backdrop.webp`: the same character in front of a painted background that fits where the book places it (1365 × 2048, Foundry VTT's 2:3 portrait format). The transparent PNG stays as it is.
+
+```toml
+[portraits.backdrop]
+provider = "runware"      # off ("none") by default
+mode = "edit"             # or "compose", see below
+aspect = "2:3"
+style = "sf2e"            # art style of the backgrounds, see below
+hint = ""                 # optional notes for the scene writer, e.g. "set on Absalom Station"
+```
+
+or `--portrait-backdrop runware` on the command line.
+
+**Art style.** `style` picks a preset for the game system, so the backgrounds look like that game's books and fit its world:
+
+| `style` | System | World the scene writer picks from | Look of the painted background |
+| --- | --- | --- | --- |
+| `sf2e` (default) | Starfinder 2e | Science fantasy: space station cities, starships, neon alien markets, alien worlds | Polished digital painting, saturated teal/magenta/amber, holograms and neon, strong rim light |
+| `pf2e` | Pathfinder 2e | Heroic high fantasy: cosmopolitan cities, temples, ruins, wilds, gothic towns | Detailed hand-painted look, warm earthy palette with vivid magic, dramatic light with soft bounce light |
+| `dnd5e` | D&D 5e | Classic high fantasy: castles, taverns, dungeons, the Underdark, enchanted forests | Realistic painterly fantasy, rich colour, cinematic light, atmospheric haze |
+| `none` | any | Guessed from the book | The scene writer describes the picture's own style |
+
+Pick one per run with `--backdrop-style pf2e`. The scene writer is told the game's world and leaves the art style to the preset, and the preset's art description is added to the image model's prompt. The presets describe the look in plain words (palette, light, brushwork). They don't name publishers or artists, because image models follow concrete descriptions better and this avoids copying a living artist. Changing the style paints the backdrops again. Scenes already in `manifest.csv` are kept, so to have them written again for a different game's world, clear the `scene` column and run `process`. To define your own style or replace a built-in one:
+
+```toml
+[portraits.backdrop.styles.noir]
+label = "Pulp noir"
+genre = "1920s occult investigation: rain-slick city streets, speakeasies, libraries, lonely docks."
+art = "Art style: moody ink-and-wash illustration, muted sepia and teal, hard shadows, film grain."
+```
+
+1. **Scene.** At scan time the vision model reads the text around each portrait and looks at the picture. It writes the `scene` (one paragraph describing only the background: place, light, palette and the art style of the picture) and the `framing` (`bust`, `full` or `floating`). Both are columns in `manifest.csv`, so you can review and rewrite them before anything is painted. An empty `scene` is written again on the next run; one you typed is kept.
+2. **Layout.** The cut-out is placed on the canvas: busts sit on the bottom edge, figures stand a little above it, flying creatures float in the middle.
+3. **Painting.**
+   - `edit` (default): an image-editing model gets the character on a grey canvas and replaces the grey with the scene, so light, shadows and perspective fit. If the model left the character in place (the default model did in all 12 test runs), the original pixels are laid back over it. The character stays exactly as drawn, and only its outer edge comes from the model.
+   - `compose`: a text-to-image model paints the empty scene and the cut-out is laid on top, with a soft shadow under standing figures. About 10× cheaper, but the light on the character does not react to the scene.
+
+Defaults on Runware: Nano Banana 2 Lite (`google:nano-banana@2-lite`, $0.034 per portrait) for `edit`, FLUX.2 [klein] 9B (`runware:400@2`, $0.003) for `compose`. Other models and the test results are in [docs/suggested_models_providers.md](docs/suggested_models_providers.md#portrait-backdrops).
+
+```toml
+[runware.backdrop]
+edit_model = "google:nano-banana@2-lite"   # or bytedance:seedream@5.0-flash ($0.019), google:4@3 (Nano Banana 2, $0.069)
+compose_model = "runware:400@2"
+# width = 848                              # generation size; 0 = picked for the model and aspect ratio
+# height = 1264
+```
+
+When you change a scene or framing in `manifest.csv` and run `process` again, only that backdrop is painted again. The cut-out is reused. To get a new take with the same scene, delete the backdrop file and run `process`. Portraits without transparency (background removal off, or a wrong pick) and empty cut-outs get no backdrop and cost nothing. `--local` turns backdrops off, because there is no local painter yet.
+
 ### API keys
 
 Set them as environment variables or in a `.env` file next to `tomeloot.toml`:
@@ -168,7 +222,7 @@ model = "gemini-3.5-flash-lite"
 
 **Local vision.** Any OpenAI-compatible server: [Ollama](https://ollama.com) (`http://localhost:11434/v1`, default model `qwen3-vl:8b`), LM Studio (`http://localhost:1234/v1`), llama.cpp server, vLLM.
 
-**Runware.** Uses the `upscale` and `removeBackground` tasks. Defaults are Real-ESRGAN (`runware:504@1`) and Bria RMBG 2.0 (`bria:2@1`, $0.018 per image). For cut-outs at $0.0006, set `[runware.background] model = "runware:112@5"` (BiRefNet General); it cuts nearly as well but with harder edges on smoke and glow. Images are sent inline, so nothing needs to be hosted. Set `api_style = "legacy"` for the older `imageUpscale` / `imageBackgroundRemoval` task names. Costs reported by Runware are recorded in the manifest.
+**Runware.** Uses the `upscale` and `removeBackground` tasks, and `imageInference` for backdrops. Defaults are Real-ESRGAN (`runware:504@1`) and Bria RMBG 2.0 (`bria:2@1`, $0.018 per image). For cut-outs at $0.0006, set `[runware.background] model = "runware:112@5"` (BiRefNet General); it cuts nearly as well but with harder edges on smoke and glow. Images are sent inline, so nothing needs to be hosted. Set `api_style = "legacy"` for the older `imageUpscale` / `imageBackgroundRemoval` task names. Costs reported by Runware are recorded in the manifest.
 
 **MuAPI.** Uploads the image, submits it to an endpoint and polls for the result. Defaults are `ai-image-upscale` and `ai-background-remover`; `seedvr2-image-upscale` and `topaz-image-upscale` also work. Extra request fields go in `params`.
 
@@ -194,6 +248,7 @@ Numbering like "Map 3:" or "Area 12." is stripped. Names are made safe for Windo
 - **Maps split into tiles.** Some PDFs build a map from several image strips. Use `maps.source = "render"` so the area is captured as one picture.
 - **Cheaper portraits.** `portraits.order = "remove_then_upscale"` runs the cut-out on the small original. That's faster and cheaper, and the transparency mask is upscaled with the image.
 - **Creatures too.** Add `"creature"` to `pipeline.portrait_types` to cut out monster art as well (saved to `creatures/`).
+- **Backdrops: review the scenes first.** `tomeloot scan` writes them (cheap). Fix wrong settings in `manifest.csv`, then `tomeloot process` paints them. Set `style` to your game system (`sf2e`, `pf2e`, `dnd5e`). The `hint` setting steers every scene, for example `"the whole adventure takes place in Absalom"` or `"keep backgrounds dark and simple"`.
 - **Check for official map packs.** Many publishers sell or include full-resolution maps, which beat any upscale.
 
 ## Known limitations
@@ -219,7 +274,7 @@ All HTTP goes through [`src/tomeloot/api/`](src/tomeloot/api/):
 |---|---|
 | `http.py` | `ApiClient` base class (base URL, API key, timeout, session), retries that never resend a paid job, `ApiError` with the HTTP status |
 | `chat.py` | `ChatClient` for any OpenAI-compatible Chat Completions API (OpenRouter, MixRoute, local servers) |
-| `runware.py`, `muapi.py` | One client per image API: tasks and polling for Runware, upload/submit/poll for MuAPI |
+| `runware.py`, `muapi.py` | One client per image API: tasks and polling for Runware (upscale, cut-out, backdrop), upload/submit/poll for MuAPI |
 | `services.py` | `SERVICES`: which provider name uses which client, for which steps |
 
 `vision/` and `imaging/` decide what to ask; they get a ready client from `api.connect(provider, options)`.

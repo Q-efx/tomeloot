@@ -36,14 +36,7 @@ silently in the default configuration.
   compared with running without a config file.
 - **Possible fix:** pick one and use it in both places.
 
-## 4. Unknown image formats are saved as PNG with the wrong extension
-
-- **Where:** `src/tomeloot/utils.py`, `save_image`; no check in `config.validate`
-- **What happens:** `maps.format` / `portraits.format` accept any string. Something like `"tiff"`
-  falls through to the PNG branch and produces a PNG file named `*.tiff`.
-- **Possible fix:** validate both settings against `webp | png | jpg | jpeg` in `validate()`.
-
-## 5. Reported API cost is cumulative
+## 4. Reported API cost is cumulative
 
 - **Where:** `src/tomeloot/pipeline.py`, end of `Pipeline.process` (`total_cost`)
 - **What happens:** the "API cost about $…" line sums the stored cost of every asset in the
@@ -51,7 +44,7 @@ silently in the default configuration.
 - **Effect:** the figure is the total spent on the book so far, not the cost of this run.
 - **Possible fix:** sum only the assets processed in this run, or word the message as a total.
 
-## 6. Renaming or re-typing an asset leaves the old output file behind
+## 5. Renaming or re-typing an asset leaves the old output file behind
 
 - **Where:** `src/tomeloot/pipeline.py`, `_process_map` / `_process_portrait`
 - **What happens:** after a name or type is changed in `manifest.csv`, `process` writes the new
@@ -62,10 +55,8 @@ silently in the default configuration.
 - **Possible fix:** delete the previous outputs when they differ from the new ones; keep an
   asset's already assigned stem stable across runs.
 
-## 7. Placeholder project URLs
+## 6. Placeholder package author
 
-- **Where:** `src/tomeloot/api/services.py` (`HTTP-Referer: https://github.com/tomeloot/tomeloot`),
-  `pyproject.toml` (`YOUR-USER` in the URLs, `Your Name` as author)
-- **What happens:** OpenRouter requests are attributed to a GitHub address that may not belong to
-  this project, and the package metadata still has template values.
-- **Possible fix:** fill in the real repository URL and author in both places before publishing.
+- **Where:** `pyproject.toml` (`Your Name` as author)
+- **What happens:** the package metadata still has a template value.
+- **Possible fix:** fill in the real author before publishing.

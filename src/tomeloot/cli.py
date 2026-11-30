@@ -9,9 +9,10 @@ from pathlib import Path
 
 from tomeloot import __version__
 from tomeloot.api import SERVICES, api_key
-from tomeloot.config import (BACKGROUND_PROVIDERS, UPSCALE_PROVIDERS, VISION_PROVIDERS, api_key_envs,
-                             apply_cli_providers, load_config, provider_options)
+from tomeloot.config import (BACKDROP_PROVIDERS, BACKGROUND_PROVIDERS, UPSCALE_PROVIDERS, VISION_PROVIDERS,
+                             api_key_envs, apply_cli_providers, load_config, provider_options)
 from tomeloot.errors import ConfigError, ProviderError, UserError
+from tomeloot.styles import NO_STYLE, STYLES, resolve_style
 from tomeloot.utils import setup_logging
 
 EXAMPLE_CONFIG = Path(__file__).with_name("tomeloot.example.toml")
@@ -28,7 +29,14 @@ def _add_common(p: argparse.ArgumentParser) -> None:
     s.add_argument("--map-upscale", choices=UPSCALE_PROVIDERS)
     s.add_argument("--portrait-upscale", choices=UPSCALE_PROVIDERS)
     s.add_argument("--portrait-background", choices=BACKGROUND_PROVIDERS)
-    s.add_argument("--local", action="store_true", help="run every step locally")
+    s.add_argument("--portrait-backdrop", choices=BACKDROP_PROVIDERS,
+                   help="also save each portrait in front of a painted background that fits its scene")
+    styles = ", ".join(f"{k} ({v.label})" for k, v in STYLES.items())
+    s.add_argument("--backdrop-style", metavar="STYLE",
+                   help=f"art style of the painted backgrounds: {styles}, {NO_STYLE}, or a style from "
+                        "[portraits.backdrop.styles] in the config (default: sf2e)")
+    s.add_argument("--local", action="store_true",
+                   help="run every step locally (no backdrops: they need a cloud model)")
 
 
 def _scan_args(p: argparse.ArgumentParser) -> None:
@@ -41,7 +49,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="tomeloot",
         description="Extract maps and NPC portraits from TTRPG PDFs, upscale them, remove portrait "
-                    "backgrounds and name each file from the book's own text.")
+                    "backgrounds, optionally paint a fitting backdrop behind each portrait, and name each "
+                    "file from the book's own text.")
     parser.add_argument("--version", action="version", version=f"tomeloot {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -71,6 +80,7 @@ def _load(args) -> dict:
     cfg = load_config(args.config, args.set)
     apply_cli_providers(cfg, vision=args.vision, map_upscale=args.map_upscale,
                         portrait_upscale=args.portrait_upscale, portrait_background=args.portrait_background,
+                        portrait_backdrop=args.portrait_backdrop, backdrop_style=args.backdrop_style,
                         all_local=args.local)
     return cfg
 
@@ -95,7 +105,8 @@ def cmd_check(cfg: dict) -> int:
             ("map upscale", cfg["maps"]["upscale"]["provider"], "upscale", cfg["maps"]["upscale"]),
             ("portrait upscale", cfg["portraits"]["upscale"]["provider"], "upscale", cfg["portraits"]["upscale"]),
             ("portrait background", cfg["portraits"]["background"]["provider"], "background",
-             cfg["portraits"]["background"])]
+             cfg["portraits"]["background"]),
+            ("portrait backdrop", cfg["portraits"]["backdrop"]["provider"], "backdrop", cfg["portraits"]["backdrop"])]
     ok = True
     for label, provider, kind, step in rows:
         status, detail = "ok", ""
@@ -128,6 +139,10 @@ def cmd_check(cfg: dict) -> int:
         else:  # a remote API from api.SERVICES
             opts = provider_options(cfg, provider, kind, step)
             detail = opts.get("model") or opts.get("endpoint") or ""
+            if kind == "backdrop":
+                mode = step["mode"]
+                detail = (f"{mode} {opts.get(mode + '_model', '')}, {step['aspect']}, "
+                          f"style {resolve_style(step).name}, scenes by {cfg['vision']['provider']}")
             try:
                 api_key(opts, provider)
             except ConfigError:

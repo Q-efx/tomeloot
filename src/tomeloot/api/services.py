@@ -16,7 +16,7 @@ from tomeloot.api.muapi import MuapiClient
 from tomeloot.api.runware import RunwareClient
 from tomeloot.errors import ConfigError
 
-KINDS = ("vision", "upscale", "background")
+KINDS = ("vision", "upscale", "background", "backdrop")
 
 
 @dataclass(frozen=True)
@@ -31,9 +31,9 @@ class Service:
 
 SERVICES: dict[str, Service] = {s.name: s for s in (
     Service("openrouter", "OpenRouter", ChatClient, ("vision",), "https://openrouter.ai/docs",
-            headers={"HTTP-Referer": "https://github.com/tomeloot/tomeloot", "X-Title": "tomeloot"}),
+            headers={"HTTP-Referer": "https://github.com/Q-efx/tomeloot", "X-Title": "tomeloot"}),
     Service("mixroute", "MixRoute", ChatClient, ("vision",), "https://mixroute.ai/docs"),
-    Service("runware", "Runware", RunwareClient, ("upscale", "background"), "https://runware.ai/docs"),
+    Service("runware", "Runware", RunwareClient, ("upscale", "background", "backdrop"), "https://runware.ai/docs"),
     Service("muapi", "MuAPI", MuapiClient, ("upscale", "background"), "https://muapi.ai/docs"),
 )}
 

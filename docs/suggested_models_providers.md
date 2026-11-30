@@ -17,6 +17,8 @@ check the price links at the end before relying on them.
 | Portrait upscale | Runware | `runware:504@1` (Real-ESRGAN), ×4 | $0.0006 – $0.0013 per portrait |
 | Portrait background removal | Runware | `bria:2@1` (Bria RMBG 2.0), **the default** | $0.018 per image |
 | … cheapest alternative | Runware | `runware:112@5` (BiRefNet General) | $0.0006 per image |
+| Portrait backdrop (optional, off by default) | Runware | `google:nano-banana@2-lite`, mode `edit` | $0.034 per portrait |
+| … cheapest alternative | Runware | `runware:400@2` (FLUX.2 [klein] 9B), mode `compose` | $0.003 per portrait |
 
 **The whole test book costs about $0.05 with BiRefNet**: $0.012 for vision, plus $0.038 on
 Runware for 37 images (6 maps, 18 NPCs, 13 creatures; 7 of them needed a cut-out). The end-to-end
@@ -299,6 +301,90 @@ uv pip install --python .venv/bin/python -e ".[local]"
 
 The anime models were not tested in this run.
 
+## Portrait backdrops
+
+Tested on 2026-11-29 with 8 characters from the same Starfinder book: 3 busts, 3 standing figures, a four-legged
+creature and a floating one. Each model got the same 2:3 canvas and the same scene text. Prices are what Runware billed, and
+times are per image. All tested models are on Runware, so they need only the key tomeloot already uses. The comparison
+sheets are in `tomeloot-output/backdrop-test/comparison/` (not in the repository; they contain the book's art).
+
+### Approaches
+
+| Approach | How | Character | Fit with the scene |
+|---|---|---|---|
+| **Edit** (`mode = "edit"`) | The character on a grey canvas goes to an image-editing model: "replace the grey with …" | Redrawn by the model; tomeloot lays the original back over it when it stayed in place | Best: light, shadows and perspective match, and cut-off busts can be continued |
+| **Compose** (`mode = "compose"`) | A text-to-image model paints the empty scene; the cut-out is laid on top | Untouched | Good backgrounds, but the light on the character does not react to them |
+| Background replacement | A model keeps the subject's pixels and generates the rest (Bria) | Untouched | Weak for painted art, see below |
+| Inpainting | Inverse cut-out mask, the model fills the background (FLUX Fill) | Untouched | Artefacts, see below |
+
+Whether the edit model left the character in place is measured by comparing fine detail inside the
+character with the original. This "drift" is about 0.6–0.9 when the model only relit or softened it, and
+1.4–2.2 when it moved, rescaled or redrew it. At 1.0 or below (`max_drift`), the original is laid back over it.
+
+### Models tested
+
+| Mode | Model | Price | Time | Result |
+|---|---|---|---|---|
+| edit | **`google:nano-banana@2-lite`** Nano Banana 2 Lite (**default**) | **$0.034** | 6–7 s | Character left in place on **12 of 12** runs, 7 characters (drift 0.60–0.89 where logged). Painterly scenes that match book art. Busts are continued down a little |
+| edit | `bytedance:seedream@5.0-flash` Seedream 5.0 Flash | $0.019 | 15–18 s | In place on 4 of 4 (drift 0.50–0.66). Cheapest edit model that works. More saturated, sparkly backgrounds |
+| edit | `google:4@3` Nano Banana 2 | $0.069 | 9–10 s | Best-looking scenes, in place on 7 of 7. But **2 of 9 calls failed** with `providerNotFound` (a Google 404 on Runware's side) |
+| edit | `google:nano-banana@2.1` Nano Banana 2.1 | $0.035 | 11–13 s | In place on 3 of 4; zoomed out once (drift 1.78) |
+| edit | `alibaba:qwen-image@2.1-turbo` Qwen-Image 2.1 Turbo | $0.014 | 13–18 s | Nice scenes, but redrew the character on 3 of 5 runs (drift 1.4–1.6): slightly different faces |
+| edit | `bytedance:seedream@5.5` Seedream 5.5 | $0.028 | 24 s | Moved and shrank the character (drift 2.15) |
+| edit | `runware:400@2` FLUX.2 [klein] 9B | $0.004 | 5 s | Changed the character's colours (drift 1.4) |
+| compose | **`runware:400@2`** FLUX.2 [klein] 9B (**default for compose**) | **$0.0027** | 3–4 s | Good painterly scenes for the price. The character can look pasted on |
+| compose | `bytedance:seedream@5.5` Seedream 5.5 | $0.020 | 18–37 s | Detailed, but busy behind the character |
+| compose | `bfl:5@1` FLUX.2 [pro] | $0.045 | 12 s | Busy, no better than klein here |
+| replace | `bria:11@1` Bria Replace Background | $0.04 | 13–16 s | Keeps the subject's pixels, but stock-photo backgrounds (a big moon, neon, a stage floor). In `high_control` mode it painted extra shapes next to a bust. **Not for painted art** |
+| inpaint | `bfl:1@2` FLUX.1 Fill [pro] | $0.05 | 11 s | Good corridor, but painted a fake signature and an inset picture into it |
+| inpaint | `runware:102@1` FLUX.1 Fill [dev] | $0.007 | 24 s | Washed out, grey |
+
+The end-to-end test (`tomeloot run` on pages 8, 12, 25, 55 and 58 with the `run-best.sh` settings and
+`--portrait-backdrop runware`) made 5 backdrops for $0.17 in total, upscaling included. That was about a minute.
+
+Settings for the alternatives:
+
+```toml
+[runware.backdrop]
+edit_model = "bytedance:seedream@5.0-flash"   # cheapest edit model that keeps the character
+# edit_model = "google:4@3"                   # Nano Banana 2: best looking, but some calls fail
+
+# or: background only, about 10x cheaper
+# [portraits.backdrop]
+# mode = "compose"
+```
+
+### Scene writer
+
+The scene and framing come from the vision model (`vision.provider`). With `anthropic/claude-haiku-5.5` the framing was right for all
+8 test characters (3 busts, 4 on the ground, 1 floating), and the settings came from the book: "bridge of
+a derelict freighter" for Tolarus, a lounge for Munol from the dating-app section, Cynosure's Shadow for Jayven Encantu.
+It cost **$0.0003 per portrait** on OpenRouter (`gemini-2.5-flash-lite` $0.00014, `qwen3.7-flash` with reasoning off
+$0.00004). The heuristic (`--vision heuristic`) writes a generic scene, and the framing is then guessed from the
+cut-out's shape.
+
+Hybrid reasoning models need reasoning off here too. With a 600-token budget, Haiku 5.5 spent everything on
+reasoning and returned nothing; with tomeloot's default `max_tokens = 2000` it worked.
+
+### Style: Pathfinder, Starfinder, D&D
+
+None of these models has a "Paizo" or "D&D" style, and naming one in the prompt does not help. What works is
+what the scene writer does: it looks at the picture and describes its style ("painterly digital illustration with
+soft brushwork", palette, light direction). The edit models also see the art itself, which is why they match it best.
+For a book in a different style, steer every scene with `portraits.backdrop.hint`, for example
+`"Pathfinder: high fantasy, Golarion"` or `"ink and watercolour, muted colours"`. For anime-style books, Runware also
+has anime checkpoints (`Illustrious XL`, `NoobAI XL`) usable in `compose` mode; they were not tested.
+
+### Not wired up (yet)
+
+- **MuAPI** has the same model families as edit endpoints (`seedream-5.5-edit` $0.028, `qwen2-1-image-to-image` $0.03,
+  `flux-kontext-pro-i2i` $0.03, `gpt-image-1.5-edit` $0.054) and `seedream-5.5` for text-to-image ($0.02). An adapter
+  would pass the uploaded image as `images_list`.
+- **OpenRouter** serves image output through chat completions (`google/gemini-3.1-flash-image` is Nano Banana 2,
+  `google/gemini-3.1-flash-lite-image`, `openai/gpt-5-image-mini`), with the aspect ratio set in `image_config`.
+- **Local**: FLUX.2 [klein] and Z-Image-Turbo are open-weight and small enough for a consumer GPU through ComfyUI or
+  diffusers. tomeloot has no local painter yet, so `--local` turns backdrops off.
+
 ## Test run results
 
 The command:
@@ -357,5 +443,5 @@ upscaled to 4617×6000 first, so RMBG 2.0 also handles large inputs.
 |---|---|---|
 | OpenRouter | https://openrouter.ai/models | `GET https://openrouter.ai/api/v1/models` (`pricing.prompt` / `pricing.completion` in USD per token). Responses include `usage.cost` |
 | MixRoute | https://console.mixroute.ai/models ("zero markup", https://mixroute.ai/pricing) | none; `GET /v1/models` has no prices |
-| Runware | https://runware.ai/pricing | `https://runware.ai/docs/models/index.json`, then each model's `schema.json` → `info["x-pricing"]`. tomeloot records the billed cost in the manifest |
+| Runware | https://runware.ai/pricing | `https://runware.ai/docs/models/index.json`, then each model's `schema.json` → `info["x-pricing"]`; the allowed sizes are in the schema's `allOf` rules. tomeloot records the billed cost in the manifest |
 | MuAPI | https://muapi.ai/pricing | `GET https://api.muapi.ai/api/v1/models` (`cost` per model), `POST /api/v1/models/<name>/estimate-cost` |

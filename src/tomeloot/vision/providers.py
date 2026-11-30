@@ -15,6 +15,7 @@ from tomeloot.models import Asset, Classification
 from tomeloot.naming import clean_name
 from tomeloot.utils import log, to_data_uri
 from tomeloot.vision.prompt import SCHEMA, SYSTEM, parse_json_loose
+from tomeloot.vision.scene import SCENE_SCHEMA, SCENE_SYSTEM, Scene, fallback_scene
 
 
 @dataclass
@@ -42,7 +43,8 @@ class OpenAICompatibleVision:
     def cache_key(self) -> str:
         return f"{self.name}:{self.model}"
 
-    def _body(self, req: VisionRequest, format_mode: str) -> dict:
+    def _body(self, req: VisionRequest, format_mode: str, system: str = SYSTEM, schema: dict = SCHEMA,
+              schema_name: str = "tomeloot_asset") -> dict:
         content: list[dict] = [{"type": "text", "text": req.prompt}]
         content.append({"type": "image_url", "image_url": {"url": to_data_uri(req.image, prefer="JPEG")}})
         if req.page_preview is not None:
@@ -50,23 +52,31 @@ class OpenAICompatibleVision:
             content.append({"type": "image_url", "image_url": {"url": to_data_uri(req.page_preview, prefer="JPEG")}})
         body = {
             "model": self.model,
-            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": content}],
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
         }
         if format_mode == "json_schema":
             body["response_format"] = {"type": "json_schema",
-                                       "json_schema": {"name": "tomeloot_asset", "strict": True, "schema": SCHEMA}}
+                                       "json_schema": {"name": schema_name, "strict": True, "schema": schema}}
         elif format_mode == "json_object":
             body["response_format"] = {"type": "json_object"}
         body.update(self.extra_body)
         return body
 
     def classify(self, req: VisionRequest) -> Classification:
+        return Classification.coerce(self._ask(req, SYSTEM, SCHEMA, "tomeloot_asset", "vision"))
+
+    def describe_scene(self, req: VisionRequest) -> Scene:
+        """Framing and background prompt for a portrait's backdrop (see ``vision.scene``)."""
+        return Scene.coerce(self._ask(req, SCENE_SYSTEM, SCENE_SCHEMA, "tomeloot_scene", "scene"))
+
+    def _ask(self, req: VisionRequest, system: str, schema: dict, schema_name: str, what: str) -> dict:
         mode = self._format_mode
         while True:
             try:
-                content = self.client.complete(self._body(req, mode), f"{self.name} vision")
+                content = self.client.complete(self._body(req, mode, system, schema, schema_name),
+                                               f"{self.name} {what}")
                 break
             except ApiError as exc:
                 if exc.status not in (400, 422) or mode == "none":
@@ -82,10 +92,13 @@ class OpenAICompatibleVision:
                      self.model, self._format_mode, mode)
             self._format_mode = mode
         try:
-            parsed = parse_json_loose(content)
+            return parse_json_loose(content)
         except ValueError as exc:
-            raise ProviderError(f"{self.name}: could not read JSON from reply: {content[:300]}") from exc
-        return Classification.coerce(parsed)
+            hint = ""
+            if not content:  # hybrid reasoning models can spend the whole budget thinking
+                hint = (" (empty reply: if the model reasons by default, turn reasoning off with extra_body or "
+                        "raise max_tokens)")
+            raise ProviderError(f"{self.name}: could not read JSON from reply: {content[:300]}{hint}") from exc
 
 
 _MAP_WORDS = re.compile(r"\b(map|floor ?plan|battle ?map|level \d|dungeon|region|overview)\b", re.I)
@@ -113,6 +126,9 @@ class HeuristicVision:
             return Classification("creature", "", 0.2, "cut-out image without a name nearby")
         return Classification("scene" if a.width > a.height else "other", clean_name(a.caption), 0.2,
                               "no map caption or character name nearby")
+
+    def describe_scene(self, req: VisionRequest) -> Scene:
+        return fallback_scene(req.asset)
 
 
 def make_vision_provider(cfg: dict):

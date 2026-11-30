@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 
 ASSET_TYPES = ("map", "npc", "creature", "item", "scene", "decoration", "other")
+FRAMINGS = ("full", "bust", "floating")  # how a portrait's subject sits in its backdrop
 
 
 @dataclass
@@ -36,6 +37,11 @@ class Asset:
     keep: bool = False
     vision_type: str = ""  # what the vision step said, to tell your manual edits apart on a re-scan
     vision_name: str = ""
+    # backdrop (portraits only): where the character is met and how it is framed, written by the
+    # scene writer at scan time and editable in manifest.csv; "" = write / work out when needed
+    framing: str = ""  # full | bust | floating
+    scene: str = ""
+    backdrop_key: str = ""  # what the saved backdrop was made from; a change redoes just the backdrop
     # results
     outputs: list[str] = field(default_factory=list)
     status: str = ""

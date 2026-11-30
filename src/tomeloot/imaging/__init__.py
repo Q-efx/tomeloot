@@ -1,4 +1,4 @@
-"""Image steps (upscale, background removal) with interchangeable providers."""
+"""Image steps (upscale, background removal, backdrop) with interchangeable providers."""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ from PIL import Image
 from tomeloot.api import connect
 from tomeloot.config import provider_options
 from tomeloot.errors import ProviderError
-from tomeloot.imaging.remote import BACKGROUND_REMOVERS, UPSCALERS
+from tomeloot.imaging.backdrop import backdrop_key, make_backdrop
+from tomeloot.imaging.remote import BACKDROP_PAINTERS, BACKGROUND_REMOVERS, UPSCALERS
 from tomeloot.utils import log, split_alpha
 
 
@@ -43,6 +44,17 @@ def make_background_remover(cfg: dict, step_cfg: dict):
     if provider not in BACKGROUND_REMOVERS:
         raise ProviderError(f"unknown background provider {provider!r}")
     return BACKGROUND_REMOVERS[provider](connect(provider, opts), opts)
+
+
+def make_backdrop_painter(cfg: dict, step_cfg: dict):
+    """The painter for ``portraits.backdrop``, or None when backdrops are off."""
+    provider = step_cfg["provider"]
+    if provider == "none":
+        return None
+    if provider not in BACKDROP_PAINTERS:
+        raise ProviderError(f"unknown backdrop provider {provider!r}")
+    opts = provider_options(cfg, provider, "backdrop", step_cfg)
+    return BACKDROP_PAINTERS[provider](connect(provider, opts), opts)
 
 
 def upscale_step(img: Image.Image, upscaler, step_cfg: dict) -> tuple[Image.Image, float, str]:

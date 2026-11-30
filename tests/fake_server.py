@@ -41,6 +41,11 @@ class State:
         self.reject_all_chat = False  # every chat request is a 400, whatever the response_format
         self.runware_slow = False  # answer "processing" first, like a sync request that passed 120 s
         self.runware_pending: dict[str, dict] = {}
+        self.runware_tasks: list[dict] = []  # every task received, for assertions
+        self.backdrop_redraw = False  # the edit model moves the character instead of leaving it in place
+        self.backdrop_fail = False  # imageInference answers with an error
+        self.scene_framing = "full"
+        self.reject_scenes = False  # the scene writer's requests fail (HTTP 400)
 
 
 def _img_from_data_uri(uri: str) -> Image.Image:
@@ -52,6 +57,22 @@ def _png(img: Image.Image) -> bytes:
     buf = io.BytesIO()
     img.save(buf, "PNG")
     return buf.getvalue()
+
+
+def _paint(reference: Image.Image | None, size: tuple[int, int], redraw: bool) -> Image.Image:
+    """An image model: a dark blue scene, with the reference's grey replaced (edit) or empty (compose)."""
+    scene = Image.new("RGB", size, (20, 30, 70))
+    if reference is None:
+        return scene
+    ref = reference.convert("RGB").resize(size)
+    grey = ref.point(lambda v: 255 if 120 <= v <= 136 else 0).convert("L")  # roughly where the canvas is grey
+    keep = Image.eval(grey, lambda v: 255 - v)
+    scene.paste(ref, mask=keep)
+    if redraw:  # the model moved the character
+        scene = Image.new("RGB", size, (20, 30, 70))
+        half = (size[0] // 2, size[1] // 2)
+        scene.paste(ref.resize(half), (size[0] // 4, size[1] // 3), keep.resize(half))
+    return scene
 
 
 def _cutout(img: Image.Image) -> Image.Image:
@@ -126,6 +147,8 @@ def make_handler(state: State, base_url_holder: dict):
             assert isinstance(tasks, list), "Runware expects a JSON array of tasks"
             out = []
             for t in tasks:
+                state.runware_tasks.append({**{k: v for k, v in t.items() if k != "inputs"},
+                                            "inputs": sorted(t.get("inputs", {}))})
                 if t["taskType"] == "getResponse":
                     assert set(t) == {"taskType", "taskUUID"}, "getResponse takes no other fields"
                     out.append(state.runware_pending.pop(t["taskUUID"]))
@@ -137,6 +160,17 @@ def make_handler(state: State, base_url_holder: dict):
                     res = img.resize((img.width * f, img.height * f))
                     out.append({"taskType": "imageUpscale", "taskUUID": t["taskUUID"], "imageUUID": "u",
                                 "imageURL": self._store(res), "cost": 0.0019})
+                elif t["taskType"] == "imageInference":
+                    if state.backdrop_fail:
+                        return self._send(400, {"errors": [{"code": "providerNotFound",
+                                                            "message": "Google returned not found"}]})
+                    assert t.get("model") and t.get("positivePrompt"), "imageInference needs model and positivePrompt"
+                    assert t.get("width") and t.get("height"), "the backdrop size is always sent"
+                    refs = t.get("inputs", {}).get("referenceImages") or []
+                    ref = _img_from_data_uri(refs[0]) if refs else None
+                    res = _paint(ref, (int(t["width"]), int(t["height"])), state.backdrop_redraw)
+                    out.append({"taskType": "imageInference", "taskUUID": t["taskUUID"], "imageUUID": "i",
+                                "imageURL": self._store(res), "cost": 0.034 if refs else 0.003})
                 elif t["taskType"] == "removeBackground":
                     img = _img_from_data_uri(t["inputs"]["image"])
                     out.append({"taskType": "imageBackgroundRemoval", "taskUUID": t["taskUUID"], "imageUUID": "b",
@@ -192,6 +226,15 @@ def make_handler(state: State, base_url_holder: dict):
             assert any(p["type"] == "image_url" and p["image_url"]["url"].startswith("data:image/")
                        for p in content), "vision request has no image"
             text = content[0]["text"]
+            if "art director" in body["messages"][0]["content"]:  # the backdrop scene writer
+                if state.reject_scenes:
+                    return self._send(400, {"error": {"message": "image could not be processed"}})
+                name = re.search(r"^Subject: (.*) \((\w+)\), page", text, re.M).group(1)
+                result = {"framing": state.scene_framing, "setting": "Harbour",
+                          "scene": f"A misty harbour at dusk behind {name}, painterly digital illustration."}
+                reply = json.dumps(result) if rf else f"```json\n{json.dumps(result)}\n```"
+                return self._send(200, {"id": "x", "choices": [{"index": 0, "message": {"role": "assistant",
+                                                                                         "content": reply}}]})
             caption = re.search(r"^Caption: (.*)$", text, re.M).group(1)
             names = re.search(r"^Names on this page \(stat blocks, bold names\): (.*)$", text, re.M).group(1)
             if caption.lower().startswith("map"):

@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from tomeloot.api.services import SERVICES, providers_for
+from tomeloot.api.services import KINDS, SERVICES, providers_for
 from tomeloot.errors import ConfigError
 
 if sys.version_info >= (3, 11):
@@ -20,6 +20,8 @@ else:  # pragma: no cover
 VISION_PROVIDERS = (*providers_for("vision"), "local", "heuristic")
 UPSCALE_PROVIDERS = (*providers_for("upscale"), "local", "none")
 BACKGROUND_PROVIDERS = (*providers_for("background"), "local", "none")
+BACKDROP_PROVIDERS = (*providers_for("backdrop"), "none")  # no local painter yet
+IMAGE_FORMATS = ("webp", "png", "jpg", "jpeg")
 
 # Every key that can be set is listed here, so this dict doubles as documentation.
 DEFAULTS: dict[str, Any] = {
@@ -66,6 +68,27 @@ DEFAULTS: dict[str, Any] = {
         "order": "upscale_then_remove",  # or remove_then_upscale
         "upscale": {"provider": "local", "factor": 4, "skip_above": 3000, "max_side": 6000},
         "background": {"provider": "local", "skip_if_transparent": True},
+        # A second copy of each portrait in front of a painted background that fits the scene the
+        # character is met in, saved next to the cut-out as <name>_backdrop.webp. Off by default: it
+        # costs a cloud image model call per portrait (about $0.03 for the default edit model).
+        "backdrop": {
+            "provider": "none",  # runware | none
+            "mode": "edit",  # edit: an edit model paints the scene around the character | compose: background only
+            "aspect": "2:3",  # Foundry VTT's portrait format
+            "max_side": 2048,  # saved size, longer side (2:3 -> 1365 x 2048)
+            "format": "webp",
+            "quality": 90,
+            "suffix": "_backdrop",  # Name.png -> Name_backdrop.webp
+            "keep_character": True,  # edit: paste the original character back when the model left it in place
+            "max_drift": 1.0,  # edit: how much the model may change the character's detail and still be replaced
+            "shadow": True,  # compose: soft ground shadow under standing figures
+            # Art style preset for the painted background, one per game system (see tomeloot.styles):
+            # sf2e (Starfinder 2e) | pf2e (Pathfinder 2e) | dnd5e (D&D 5e) | none | a name from "styles"
+            "style": "sf2e",
+            # your own presets, or replacements for the built-in ones: {name = {label, genre, art}}
+            "styles": {},
+            "hint": "",  # notes for the scene writer about this book, e.g. "set on Absalom Station"
+        },
     },
     "naming": {
         "template": "{name}",  # fields: {name} {type} {page} {index} {book}
@@ -132,6 +155,15 @@ DEFAULTS: dict[str, Any] = {
         # Bria RMBG 2.0 ($0.018/image): softest edges on smoke, hair and glow. runware:112@5 is
         # BiRefNet General, 30x cheaper ($0.0006) and nearly as good on clean outlines.
         "background": {"model": "bria:2@1", "params": {}},
+        "backdrop": {
+            # Nano Banana 2 Lite ($0.034, about 6 s) keeps the character in place and matches painted
+            # book art; FLUX.2 [klein] 9B ($0.003) paints the empty scene for mode "compose".
+            "edit_model": "google:nano-banana@2-lite",
+            "compose_model": "runware:400@2",
+            "width": 0,  # 0 = a size the model accepts for the aspect ratio (848 x 1264 or 1024 x 1536 for 2:3)
+            "height": 0,
+            "params": {},  # extra task fields, passed through as-is
+        },
     },
     "muapi": {
         "api_key_env": "MUAPI_API_KEY",
@@ -221,7 +253,8 @@ def validate(cfg: dict) -> None:
     if vp not in VISION_PROVIDERS:
         raise ConfigError(f"vision.provider must be one of {VISION_PROVIDERS}, got {vp!r}")
     for section, step, allowed in (("maps", "upscale", UPSCALE_PROVIDERS), ("portraits", "upscale", UPSCALE_PROVIDERS),
-                                   ("portraits", "background", BACKGROUND_PROVIDERS)):
+                                   ("portraits", "background", BACKGROUND_PROVIDERS),
+                                   ("portraits", "backdrop", BACKDROP_PROVIDERS)):
         p = cfg[section][step]["provider"]
         if p not in allowed:
             raise ConfigError(f"{section}.{step}.provider must be one of {allowed}, got {p!r}")
@@ -229,17 +262,32 @@ def validate(cfg: dict) -> None:
         raise ConfigError("maps.source must be embedded, render or both")
     if cfg["portraits"]["order"] not in ("upscale_then_remove", "remove_then_upscale"):
         raise ConfigError("portraits.order must be upscale_then_remove or remove_then_upscale")
+    for key, fmt in (("maps.format", cfg["maps"]["format"]), ("portraits.format", cfg["portraits"]["format"]),
+                     ("portraits.backdrop.format", cfg["portraits"]["backdrop"]["format"])):
+        if str(fmt).lower().lstrip(".") not in IMAGE_FORMATS:
+            raise ConfigError(f"{key} must be one of webp, png, jpg; got {fmt!r}")
+    bd = cfg["portraits"]["backdrop"]
+    if bd["mode"] not in ("edit", "compose"):
+        raise ConfigError("portraits.backdrop.mode must be edit or compose")
+    from tomeloot.imaging.backdrop import parse_aspect  # here, not at the top: imaging imports config
+
+    parse_aspect(bd["aspect"])
+    from tomeloot.styles import resolve_style
+
+    resolve_style(bd)  # an unknown style name or a malformed custom style is a config error
+    if int(bd["max_side"]) < 256:
+        raise ConfigError("portraits.backdrop.max_side must be at least 256")
 
 
 def provider_options(cfg: dict, provider: str, kind: str, step_cfg: dict | None = None) -> dict:
-    """Options for one provider doing one kind of work ("vision", "upscale", "background").
+    """Options for one provider doing one kind of work ("vision", "upscale", "background", "backdrop").
 
     Merges, in order: the provider's shared settings (api key, base url ...), its settings for this
     kind of work, and an optional per-step override table such as ``[portraits.upscale.runware]``.
     """
     block = cfg.get(provider, {})
     # everything except the per-kind tables is shared (this keeps dict values such as extra_body)
-    shared = {k: v for k, v in block.items() if k not in ("vision", "upscale", "background")}
+    shared = {k: v for k, v in block.items() if k not in KINDS}
     opts = deep_merge(shared, block.get(kind, {}))
     if step_cfg and isinstance(step_cfg.get(provider), dict):
         opts = deep_merge(opts, step_cfg[provider])
@@ -247,12 +295,14 @@ def provider_options(cfg: dict, provider: str, kind: str, step_cfg: dict | None 
 
 
 def apply_cli_providers(cfg: dict, *, vision=None, map_upscale=None, portrait_upscale=None,
-                        portrait_background=None, all_local=False) -> None:
+                        portrait_background=None, portrait_backdrop=None, backdrop_style=None,
+                        all_local=False) -> None:
     if all_local:
         cfg["vision"]["provider"] = "local"
         cfg["maps"]["upscale"]["provider"] = "local"
         cfg["portraits"]["upscale"]["provider"] = "local"
         cfg["portraits"]["background"]["provider"] = "local"
+        cfg["portraits"]["backdrop"]["provider"] = "none"  # there is no local painter: nothing leaves the machine
     if vision:
         cfg["vision"]["provider"] = vision
     if map_upscale:
@@ -261,4 +311,8 @@ def apply_cli_providers(cfg: dict, *, vision=None, map_upscale=None, portrait_up
         cfg["portraits"]["upscale"]["provider"] = portrait_upscale
     if portrait_background:
         cfg["portraits"]["background"]["provider"] = portrait_background
+    if portrait_backdrop:
+        cfg["portraits"]["backdrop"]["provider"] = portrait_backdrop
+    if backdrop_style:
+        cfg["portraits"]["backdrop"]["style"] = backdrop_style
     validate(cfg)
