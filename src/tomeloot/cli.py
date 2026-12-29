@@ -141,7 +141,10 @@ def cmd_check(cfg: dict) -> int:
             detail = opts.get("model") or opts.get("endpoint") or ""
             if kind == "backdrop":
                 mode = step["mode"]
-                detail = (f"{mode} {opts.get(mode + '_model', '')}, {step['aspect']}, "
+                model = opts.get(mode + "_model", "")
+                if provider == "deftrouter":
+                    model = f"nano-banana-3 {opts['resolution']}"
+                detail = (f"{mode} {model}, {step['aspect']}, "
                           f"style {resolve_style(step).name}, scenes by {cfg['vision']['provider']}")
             try:
                 api_key(opts, provider)

@@ -1,5 +1,5 @@
 """Image steps on remote APIs: turn "upscale this" / "cut this out" / "paint a backdrop" into a Runware
-task or a MuAPI job.
+task, a MuAPI job or a Deftrouter image request.
 
 Connections, auth, retries, polling and downloads are handled by the clients in ``tomeloot.api``.
 """
@@ -10,10 +10,12 @@ from math import gcd
 
 from PIL import Image
 
+from tomeloot.api.deftrouter import DeftrouterClient
 from tomeloot.api.muapi import MuapiClient
 from tomeloot.api.runware import RunwareClient
+from tomeloot.errors import ConfigError, ProviderError
 from tomeloot.imaging.backdrop import fit_aspect
-from tomeloot.utils import log
+from tomeloot.utils import log, to_data_uri
 
 
 class RunwareUpscaler:
@@ -129,6 +131,49 @@ class RunwareBackdropPainter:
         return self.client.fetch_image(item).convert("RGB"), float(item.get("cost") or 0)
 
 
+class DeftrouterBackdropPainter:
+    """Use Nano Banana 3 for both modes. Only an edit sends the character canvas."""
+
+    # Estimated USD per image from /v1/pricing (2026-12-29). The reply contains image bytes, not a bill.
+    prices = {"1K": 0.015, "2K": 0.019, "4K": 0.026, "8K": 0.035}
+    ratios = {"1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9",
+              "4:5", "5:4", "1:4", "4:1", "1:8", "8:1"}
+
+    def __init__(self, client: DeftrouterClient, resolution: str):
+        self.client = client
+        self.resolution = resolution
+
+    @classmethod
+    def ratio(cls, size: tuple[int, int]) -> str:
+        d = gcd(*size)
+        ratio = f"{size[0] // d}:{size[1] // d}"
+        if ratio == "7:3":
+            ratio = "21:9"
+        if ratio not in cls.ratios:
+            raise ConfigError(f"Nano Banana 3 does not support {ratio}. Choose one of {sorted(cls.ratios)}")
+        return ratio
+
+    def model(self, mode: str) -> str:
+        # Include the resolution in the resume key so changing tiers repaints only the backdrop.
+        return f"deftrouter/nano-banana-3/{self.resolution}"
+
+    def size(self, mode: str, aspect: tuple[int, int]) -> tuple[int, int]:
+        # Keep an exact ratio through layout and painting, even for e.g. 2:3 on a 2048px canvas.
+        w, h = map(int, self.ratio(aspect).split(":"))
+        scale = 2048 // max(w, h)
+        return w * scale, h * scale
+
+    def paint(self, mode: str, prompt: str, size: tuple[int, int],
+              reference: Image.Image | None = None) -> tuple[Image.Image, float]:
+        body = {"model": "nano-banana-3", "prompt": prompt, "resolution": self.resolution,
+                "aspect_ratio": self.ratio(size), "n": 1, "response_format": "b64_json"}
+        if mode == "edit":
+            if reference is None:
+                raise ProviderError("Backdrop editing requires the character canvas")
+            body["image_urls"] = [to_data_uri(reference, max_mb=8)]
+        return self.client.generate(body), self.prices[self.resolution]
+
+
 # provider name -> builder(client, merged settings). One entry per API in api.SERVICES that can run the step.
 UPSCALERS = {
     "runware": lambda client, o: RunwareUpscaler(client, o["model"], o.get("allowed_factors", (2, 4)),
@@ -140,6 +185,7 @@ BACKGROUND_REMOVERS = {
     "muapi": lambda client, o: MuapiBackgroundRemover(client, o["endpoint"], o.get("params")),
 }
 BACKDROP_PAINTERS = {
+    "deftrouter": lambda client, o: DeftrouterBackdropPainter(client, o["resolution"]),
     "runware": lambda client, o: RunwareBackdropPainter(client, o["edit_model"], o["compose_model"],
                                                         o.get("width", 0), o.get("height", 0), o.get("params")),
 }

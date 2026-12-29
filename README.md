@@ -26,7 +26,7 @@ my-adventure/
 | Map upscaling | `runware`, `muapi`, `local`, `none` |
 | Portrait upscaling | `runware`, `muapi`, `local`, `none` |
 | Portrait background removal | `runware`, `muapi`, `local`, `none` |
-| Portrait backdrop (painted scene behind the cut-out, off by default) | `runware`, `none` |
+| Portrait backdrop (painted scene behind the cut-out, off by default) | `runware`, `deftrouter`, `none` |
 
 For example: vision on OpenRouter, maps upscaled locally on your GPU, portraits upscaled on Runware and cut out locally.
 
@@ -181,7 +181,7 @@ art = "Art style: moody ink-and-wash illustration, muted sepia and teal, hard sh
 2. **Layout.** The cut-out is placed on the canvas: busts sit on the bottom edge, figures stand a little above it, flying creatures float in the middle.
 3. **Painting.**
    - `edit` (default): an image-editing model gets the character on a grey canvas and replaces the grey with the scene, so light, shadows and perspective fit. If the model left the character in place (the default model did in all 12 test runs), the original pixels are laid back over it. The character stays exactly as drawn, and only its outer edge comes from the model.
-   - `compose`: a text-to-image model paints the empty scene and the cut-out is laid on top, with a soft shadow under standing figures. About 10× cheaper, but the light on the character does not react to the scene.
+   - `compose`: a text-to-image model paints the empty scene and the cut-out is laid on top, with a soft shadow under standing figures. About 10× cheaper with the default Runware models, but the light on the character does not react to the scene.
 
 Defaults on Runware: Nano Banana 2 Lite (`google:nano-banana@2-lite`, $0.034 per portrait) for `edit`, FLUX.2 [klein] 9B (`runware:400@2`, $0.003) for `compose`. Other models and the test results are in [docs/suggested_models_providers.md](docs/suggested_models_providers.md#portrait-backdrops).
 
@@ -192,6 +192,19 @@ compose_model = "runware:400@2"
 # width = 848                              # generation size; 0 = picked for the model and aspect ratio
 # height = 1264
 ```
+
+For Nano Banana 3, set `DEFTROUTER_API_KEY` and select `--portrait-backdrop deftrouter`. The default `edit` mode sends the scene prompt and the character on a grey canvas to Deftrouter. To keep the cut-out local during painting, use `compose`. Only the scene prompt and generation settings go to the painter. Vision and cut-out providers are configured separately.
+
+```toml
+[portraits.backdrop]
+provider = "deftrouter"
+mode = "compose"
+
+[deftrouter.backdrop]
+resolution = "2K"         # 1K, 2K, 4K or 8K. max_side still controls the final file.
+```
+
+Both modes request one paid image per changed backdrop. The manifest estimates $0.019 at 2K using the [rate card](https://api.deftrouter.com/v1/pricing) as of 2026-12-29. If a request is interrupted, check History and Usage before starting a new one.
 
 When you change a scene or framing in `manifest.csv` and run `process` again, only that backdrop is painted again. The cut-out is reused. To get a new take with the same scene, delete the backdrop file and run `process`. Portraits without transparency (background removal off, or a wrong pick) and empty cut-outs get no backdrop and cost nothing. `--local` turns backdrops off, because there is no local painter yet.
 
@@ -264,7 +277,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-The tests build a small sample adventure PDF (`tests/make_sample_pdf.py`) and run the whole pipeline against a local fake of the Runware, MuAPI, OpenRouter and MixRoute APIs (`tests/fake_server.py`), so no keys or network are needed.
+The tests build a small sample adventure PDF (`tests/make_sample_pdf.py`) and run the whole pipeline against a local fake of the Runware, MuAPI, Deftrouter, OpenRouter and MixRoute APIs (`tests/fake_server.py`), so no keys or network are needed.
 
 ### Code layout for API calls
 
@@ -275,6 +288,7 @@ All HTTP goes through [`src/tomeloot/api/`](src/tomeloot/api/):
 | `http.py` | `ApiClient` base class (base URL, API key, timeout, session), retries that never resend a paid job, `ApiError` with the HTTP status |
 | `chat.py` | `ChatClient` for any OpenAI-compatible Chat Completions API (OpenRouter, MixRoute, local servers) |
 | `runware.py`, `muapi.py` | One client per image API: tasks and polling for Runware (upscale, cut-out, backdrop), upload/submit/poll for MuAPI |
+| `deftrouter.py` | Synchronous backdrop generation and image decoding |
 | `services.py` | `SERVICES`: which provider name uses which client, for which steps |
 
 `vision/` and `imaging/` decide what to ask; they get a ready client from `api.connect(provider, options)`.

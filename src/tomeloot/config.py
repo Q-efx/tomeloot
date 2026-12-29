@@ -165,6 +165,12 @@ DEFAULTS: dict[str, Any] = {
             "params": {},  # extra task fields, passed through as-is
         },
     },
+    "deftrouter": {
+        "api_key_env": "DEFTROUTER_API_KEY",
+        "base_url": "https://api.deftrouter.com/v1",
+        "timeout": 300,
+        "backdrop": {"resolution": "2K"},
+    },
     "muapi": {
         "api_key_env": "MUAPI_API_KEY",
         "base_url": "https://api.muapi.ai/api/v1",
@@ -271,7 +277,14 @@ def validate(cfg: dict) -> None:
         raise ConfigError("portraits.backdrop.mode must be edit or compose")
     from tomeloot.imaging.backdrop import parse_aspect  # here, not at the top: imaging imports config
 
-    parse_aspect(bd["aspect"])
+    aspect = parse_aspect(bd["aspect"])
+    if bd["provider"] == "deftrouter":
+        from tomeloot.imaging.remote import DeftrouterBackdropPainter
+
+        DeftrouterBackdropPainter.ratio(aspect)
+        opts = provider_options(cfg, "deftrouter", "backdrop", bd)
+        if str(opts["resolution"]) not in DeftrouterBackdropPainter.prices:
+            raise ConfigError("Nano Banana 3 resolution must be 1K, 2K, 4K or 8K")
     from tomeloot.styles import resolve_style
 
     resolve_style(bd)  # an unknown style name or a malformed custom style is a config error
