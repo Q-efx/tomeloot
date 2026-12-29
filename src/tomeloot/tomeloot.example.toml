@@ -6,7 +6,7 @@
 #   maps.upscale                                     runware | muapi | local | none
 #   portraits.upscale                                runware | muapi | local | none
 #   portraits.background  (cut-out)                  runware | muapi | local | none
-#   portraits.backdrop    (painted scene behind it)  runware | none
+#   portraits.backdrop    (painted scene behind it)  runware | deftrouter | none
 #
 # Command-line flags override this file:  --vision local  --map-upscale runware  --local  --set key=value
 
@@ -56,9 +56,9 @@ skip_if_transparent = true      # portraits stored with transparency in the PDF 
 # the book places the character in, saved as <name>_backdrop.webp (Foundry VTT portrait, 2:3).
 # The scene and framing are written at scan time and can be edited in manifest.csv.
 [portraits.backdrop]
-provider = "none"               # runware to turn it on (about $0.034 per portrait with the default model)
+provider = "none"               # runware (about $0.034 per edit) or deftrouter (about $0.019 at 2K)
 mode = "edit"                   # edit: the model paints the scene around the character (light and shadows fit)
-                                # compose: background only, the cut-out laid on top (about $0.003)
+                                # compose: background only, the cut-out laid on top (about $0.003 on Runware)
 aspect = "2:3"                  # Foundry VTT portrait format
 max_side = 2048                 # saved size, longer side
 format = "webp"
@@ -105,6 +105,11 @@ tile = 512                              # lower this if you run out of VRAM
 [local.background]
 model = "auto"                          # auto = birefnet-general on a CUDA GPU, isnet-general-use on CPU.
                                         # Or any rembg model: birefnet-portrait, isnet-anime, bria-rmbg ...
+
+# With provider = "deftrouter", set DEFTROUTER_API_KEY. Edit sends the character canvas,
+# compose sends only the scene prompt and generation settings.
+[deftrouter.backdrop]
+resolution = "2K"                       # Nano Banana 3. 1K, 2K, 4K or 8K
 
 [runware]
 api_style = "v2"

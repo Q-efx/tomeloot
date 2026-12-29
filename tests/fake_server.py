@@ -1,4 +1,4 @@
-"""A local stand-in for the Runware, MuAPI, OpenRouter and MixRoute APIs, following their documented formats.
+"""A local stand-in for the Runware, MuAPI, Deftrouter, OpenRouter and MixRoute APIs, following their documented formats.
 
 Used by the tests so the HTTP code paths run without API keys or network access.
 """
@@ -25,6 +25,7 @@ BASE_PATHS = {
     "mixroute": "/mixroute/v1",
     "runware": "/runware/v1",
     "muapi": "/muapi/api/v1",
+    "deftrouter": "/deftrouter/v1",
 }
 CHAT_PATHS = {BASE_PATHS[name] + "/chat/completions" for name in ("openrouter", "mixroute")}
 
@@ -42,6 +43,7 @@ class State:
         self.runware_slow = False  # answer "processing" first, like a sync request that passed 120 s
         self.runware_pending: dict[str, dict] = {}
         self.runware_tasks: list[dict] = []  # every task received, for assertions
+        self.deftrouter_images: list[tuple[str, dict]] = []
         self.backdrop_redraw = False  # the edit model moves the character instead of leaving it in place
         self.backdrop_fail = False  # imageInference answers with an error
         self.scene_framing = "full"
@@ -130,6 +132,16 @@ def make_handler(state: State, base_url_holder: dict):
         # ------------------------------------------------------------ POST
         def do_POST(self):
             state.calls.append(("POST", self.path))
+            if self.path == "/deftrouter/v1/images/generations":
+                if self.headers.get("Authorization") != f"Bearer {KEY}":
+                    return self._send(401, {"error": "wrong key"})
+                body = json.loads(self._body())
+                state.deftrouter_images.append((self.headers.get("Idempotency-Key"), body))
+                if state.backdrop_fail:
+                    return self._send(409, {"error": "pending"})
+                ref = _img_from_data_uri(body["image_urls"][0]) if "image_urls" in body else None
+                image = _paint(ref, ref.size if ref else (160, 240), False)
+                return self._send(200, {"data": [{"b64_json": base64.b64encode(_png(image)).decode()}]})
             if self.path == "/runware/v1":
                 return self._runware()
             if self.path == "/muapi/api/v1/upload_file":

@@ -3,6 +3,7 @@
     http.py      ApiClient (base URL, key, timeout, session), retries, ApiError
     chat.py      ChatClient: OpenAI-compatible Chat Completions (OpenRouter, MixRoute, local servers)
     runware.py   RunwareClient: Runware tasks
+    deftrouter.py DeftrouterClient: one synchronous image request
     muapi.py     MuapiClient: MuAPI upload / submit / poll
     services.py  SERVICES: which provider name uses which client, for which steps
 
@@ -18,10 +19,11 @@ The command-line choices, ``tomeloot check`` and the .env written by ``tomeloot 
 """
 
 from tomeloot.api.chat import ChatClient
+from tomeloot.api.deftrouter import DeftrouterClient
 from tomeloot.api.http import ApiClient, ApiError, check_response, http_request, new_session
 from tomeloot.api.muapi import MuapiClient
 from tomeloot.api.runware import RunwareClient
 from tomeloot.api.services import KINDS, SERVICES, Service, api_key, connect, providers_for
 
-__all__ = ["ApiClient", "ApiError", "ChatClient", "KINDS", "MuapiClient", "RunwareClient", "SERVICES", "Service",
-           "api_key", "check_response", "connect", "http_request", "new_session", "providers_for"]
+__all__ = ["ApiClient", "ApiError", "ChatClient", "DeftrouterClient", "KINDS", "MuapiClient", "RunwareClient",
+           "SERVICES", "Service", "api_key", "check_response", "connect", "http_request", "new_session", "providers_for"]

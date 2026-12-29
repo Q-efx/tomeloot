@@ -11,6 +11,7 @@ import os
 from dataclasses import dataclass, field
 
 from tomeloot.api.chat import ChatClient
+from tomeloot.api.deftrouter import DeftrouterClient
 from tomeloot.api.http import ApiClient
 from tomeloot.api.muapi import MuapiClient
 from tomeloot.api.runware import RunwareClient
@@ -34,6 +35,7 @@ SERVICES: dict[str, Service] = {s.name: s for s in (
             headers={"HTTP-Referer": "https://github.com/Q-efx/tomeloot", "X-Title": "tomeloot"}),
     Service("mixroute", "MixRoute", ChatClient, ("vision",), "https://mixroute.ai/docs"),
     Service("runware", "Runware", RunwareClient, ("upscale", "background", "backdrop"), "https://runware.ai/docs"),
+    Service("deftrouter", "Deftrouter", DeftrouterClient, ("backdrop",), "https://deftrouter.com/help"),
     Service("muapi", "MuAPI", MuapiClient, ("upscale", "background"), "https://muapi.ai/docs"),
 )}
 
